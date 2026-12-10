@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify-x86-64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install clang, binutils, valgrind, and elan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang binutils valgrind python3 curl
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build LeanBinCheck (including #assert_all_axioms gate) and CLI
+        run: |
+          lake build
+
+      - name: Run built-in x86-64 + ARM64 static self-test
+        run: |
+          ./.lake/build/bin/lean-bincheck self-test
+
+      - name: Audit -O3 ELF corpus binary
+        run: |
+          mkdir -p oracles/build
+          clang -O3 oracles/corpus.c -o oracles/build/corpus
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/corpus.secret.json \
+            --binary oracles/build/corpus \
+            --isa x86_64
+
+      - name: Run Oracle 1 (Stack & Heap Sentinel Canary Probe)
+        run: |
+          python3 oracles/run_sentinel_oracle.py
+
+      - name: Run Oracle 3 (Valgrind ctgrind Differential Oracle)
+        run: |
+          python3 oracles/run_valgrind_oracle.py --require-valgrind

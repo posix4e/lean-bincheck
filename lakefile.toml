@@ -1,0 +1,10 @@
+name = "lean-bincheck"
+version = "0.1.0"
+defaultTargets = ["LeanBinCheck", "lean-bincheck"]
+
+[[lean_lib]]
+name = "LeanBinCheck"
+
+[[lean_exe]]
+name = "lean-bincheck"
+root = "LeanBinCheck.Main"

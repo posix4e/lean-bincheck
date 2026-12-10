@@ -1,0 +1,13 @@
+/.lake/
+/lake-manifest.json
+/oracles/build/
+/oracles/*.o
+/oracles/corpus
+/oracles/sentinel_probe
+/oracles/dudect_oracle
+/oracles/valgrind_oracle
+/oracles/*.json.tmp
+*.dSYM/
+__pycache__/
+*.pyc
+.DS_Store
