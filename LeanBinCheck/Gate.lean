@@ -4,9 +4,10 @@ import LeanBinCheck.Doit
 import LeanBinCheck.Audit
 
 /-!
-# Soundness & Hygiene Axiom Gate (`#assert_axioms` / `#assert_all_axioms`)
+# Hygiene Axiom Gate (`#assert_axioms` / `#assert_all_axioms`)
 
-Mechanically verifies at compile time that every declaration in the pure core modules
+This gate says nothing about whether the analyzer is sound (it has no soundness
+theorem; see `Audit.lean`, Section 4). It only mechanically verifies at compile time that every declaration in the pure core modules
 (`LeanBinCheck.Manifest`, `LeanBinCheck.Doit`, `LeanBinCheck.Audit`):
 - depends ONLY on standard Lean foundational axioms (`propext`, `Quot.sound`, `Classical.choice`),
   rejecting `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`, and any custom axioms;
@@ -68,14 +69,11 @@ elab "#assert_all_axioms " ns:ident : command => do
     let report := String.intercalate "\n  - " failures.toList
     throwError "axiom gate failed ({failures.size} violation(s) across {checked} declarations under `{prefixName}`):\n  - {report}"
 
--- Enforce axioms and hygiene on all core classification & soundness theorems:
+-- Enforce axioms and hygiene on the opcode-allowlist classification facts:
 #assert_axioms LeanBinCheck.Doit.doitX86_rejects_div_lock_simd
 #assert_axioms LeanBinCheck.Doit.ditArm64_rejects_udiv_atomic_neon
 #assert_axioms LeanBinCheck.Doit.doitX86_implies_not_div_atomic_simd
 #assert_axioms LeanBinCheck.Doit.ditArm64_implies_not_div_atomic_simd
-#assert_axioms LeanBinCheck.Audit.step_noninterference
-#assert_axioms LeanBinCheck.Audit.ret_residue_independent
-#assert_axioms LeanBinCheck.Audit.audit_clean_noninterference
 
 -- Enforce full module-wide hygiene across Manifest, Doit, and Audit:
 #assert_all_axioms LeanBinCheck
