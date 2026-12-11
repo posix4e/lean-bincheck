@@ -107,8 +107,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_ct_eq",
       objShapes := [
-        { reg := "rdi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] },
-        { reg := "rsi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }
+        { reg := "rdi" },
+        { reg := "rsi" }
       ]
     }
     disasm :=
@@ -147,7 +147,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "bc_wipe_explicit",
-      objShapes := [{ reg := "rdi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "rdi" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -166,8 +166,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_mut_branch",
       objShapes := [
-        { reg := "rdi", sizeBytes := 32 },
-        { reg := "rsi", sizeBytes := 32 }
+        { reg := "rdi" },
+        { reg := "rsi" }
       ]
     }
     disasm :=
@@ -212,7 +212,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/mut_non_doit_lock"
     isa := .x86_64
-    spec := { symbol := "bc_mut_lock", objShapes := [{ reg := "rdi", sizeBytes := 8 }] }
+    spec := { symbol := "bc_mut_lock", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000001160 <bc_mut_lock>:\n" ++
       "    1160:\tf0 48 83 07 01       \tlock addq $0x1,(%rdi)\n" ++
@@ -236,7 +236,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "bc_mut_dse_wipe",
-      objShapes := [{ reg := "rdi", sizeBytes := 32 }],
+      objShapes := [{ reg := "rdi" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -284,8 +284,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_ct_eq",
       objShapes := [
-        { reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] },
-        { reg := "x1", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }
+        { reg := "x0" },
+        { reg := "x1" }
       ]
     }
     disasm :=
@@ -320,7 +320,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_wipe_explicit",
-      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -338,7 +338,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_mut_branch",
-      objShapes := [{ reg := "x0", sizeBytes := 32 }, { reg := "x1", sizeBytes := 32 }]
+      objShapes := [{ reg := "x0" }, { reg := "x1" }]
     }
     disasm :=
       "00000001000004cc <_bc_mut_branch>:\n" ++
@@ -382,7 +382,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/mut_non_dit_atomic"
     isa := .arm64
-    spec := { symbol := "bc_mut_atomic", objShapes := [{ reg := "x0", sizeBytes := 8 }] }
+    spec := { symbol := "bc_mut_atomic", objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100000538 <_bc_mut_atomic>:\n" ++
       "100000538: c85f7c08    \tldxr\tx8, [x0]\n" ++
@@ -406,7 +406,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_mut_dse_wipe",
-      objShapes := [{ reg := "x0", sizeBytes := 32 }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -451,7 +451,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_narrow_store"
     isa := .x86_64
-    spec := { symbol := "fc_narrow_store", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_narrow_store", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002000 <fc_narrow_store>:\n" ++
       "    2000:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -475,7 +475,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_overlap_load"
     isa := .x86_64
-    spec := { symbol := "fc_overlap_load", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_overlap_load", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002040 <fc_overlap_load>:\n" ++
       "    2040:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -496,7 +496,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_narrow_reg_write"
     isa := .x86_64
-    spec := { symbol := "fc_narrow_reg_write", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_narrow_reg_write", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002070 <fc_narrow_reg_write>:\n" ++
       "    2070:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -512,7 +512,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_call_result"
     isa := .x86_64
-    spec := { symbol := "fc_call_result", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002080 <fc_call_result>:\n" ++
       "    2080:\t48 83 ec 08          \tsub    $0x8,%rsp\n" ++
@@ -529,7 +529,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_call_out_param"
     isa := .x86_64
-    spec := { symbol := "fc_call_out_param", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_out_param", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000020a0 <fc_call_out_param>:\n" ++
       "    20a0:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -564,7 +564,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_ptr_add_reg"
     isa := .x86_64
-    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000020e0 <fc_ptr_add_reg>:\n" ++
       "    20e0:\t48 89 f8             \tmov    %rdi,%rax\n" ++
@@ -581,7 +581,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_lea_index"
     isa := .x86_64
-    spec := { symbol := "fc_lea_index", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_lea_index", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002100 <fc_lea_index>:\n" ++
       "    2100:\t48 8d 04 f7          \tlea    (%rdi,%rsi,8),%rax\n" ++
@@ -597,7 +597,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_ptr_join"
     isa := .x86_64
-    spec := { symbol := "fc_ptr_join", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_join", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002120 <fc_ptr_join>:\n" ++
       "    2120:\t48 89 f8             \tmov    %rdi,%rax\n" ++
@@ -621,7 +621,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "fc_wipe_unknown_offset", pubRegs := ["rsi"],
-      objShapes := [{ reg := "rdi", sizeBytes := 32 }], expectWipeBytes := 32
+      objShapes := [{ reg := "rdi" }], expectWipeBytes := 32
     }
     disasm :=
       "0000000000002140 <fc_wipe_unknown_offset>:\n" ++
@@ -641,7 +641,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_untracked_load"
     isa := .x86_64
-    spec := { symbol := "fc_untracked_load", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_load", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002170 <fc_untracked_load>:\n" ++
       "    2170:\t48 8b 0e             \tmov    (%rsi),%rcx\n" ++
@@ -656,7 +656,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_untracked_store"
     isa := .x86_64
-    spec := { symbol := "fc_untracked_store", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_store", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002180 <fc_untracked_store>:\n" ++
       "    2180:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -670,7 +670,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_global_load_public"
     isa := .x86_64
-    spec := { symbol := "fc_global_load_public", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_global_load_public", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002190 <fc_global_load_public>:\n" ++
       "    2190:\t48 8b 05 69 1e 00 00 \tmov    0x1e69(%rip),%rax        # 4000 <fc_flag>\n" ++
@@ -709,7 +709,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_secret_indirect_jmp"
     isa := .x86_64
-    spec := { symbol := "fc_secret_indirect_jmp", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_secret_indirect_jmp", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000021c0 <fc_secret_indirect_jmp>:\n" ++
       "    21c0:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -721,7 +721,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_sbb_secret_carry"
     isa := .x86_64
-    spec := { symbol := "fc_sbb_secret_carry", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_sbb_secret_carry", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000021d0 <fc_sbb_secret_carry>:\n" ++
       "    21d0:\t48 3b 37             \tcmp    (%rdi),%rsi\n" ++
@@ -737,7 +737,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_call_result"
     isa := .arm64
-    spec := { symbol := "fc_call_result", objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002000 <_fc_call_result>:\n" ++
       "100002000: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
@@ -752,7 +752,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_ptr_add_reg"
     isa := .arm64
-    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["x1"], objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002020 <_fc_ptr_add_reg>:\n" ++
       "100002020: 8b010008    \tadd\tx8, x0, x1\n" ++
@@ -766,7 +766,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_untracked_load"
     isa := .arm64
-    spec := { symbol := "fc_untracked_load", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_load", pubRegs := ["x1"], objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002040 <_fc_untracked_load>:\n" ++
       "100002040: f9400029    \tldr\tx9, [x1]\n" ++
@@ -783,7 +783,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_wipe_nontail_free",
-      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -810,7 +810,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_uaf_wipe_after_free",
-      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -878,7 +878,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_wipe_bare_stub",
-      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -1349,7 +1349,7 @@ private def runSelfTest : IO UInt32 := do
         symbol := "bc_wipe_explicit",
         secretRegs := ["arg0"],
         pubRegs := ["arg1"],
-        objShapes := [{ reg := "arg0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+        objShapes := [{ reg := "arg0" }],
         expectWipeBytes := 32,
         tier := .fast,
         expectClean := true
@@ -1366,6 +1366,15 @@ private def runSelfTest : IO UInt32 := do
       failed := failed + 1
   | .error e =>
     IO.println s!"  [FAIL] {padRight "manifest/json_roundtrip" 34} parse error: {e}"
+    failed := failed + 1
+  let legacyObjShapeJson :=
+    "{\"isa\":\"arm64\",\"symbols\":[{\"symbol\":\"f\",\"objShapes\":[{\"reg\":\"arg0\",\"sizeBytes\":32,\"secretOffsets\":[0]}]}]}"
+  match parseManifest legacyObjShapeJson with
+  | .error _ =>
+    IO.println s!"  [PASS] {padRight "manifest/reject_unused_objshape" 34} FAIL (rejected)"
+    passed := passed + 1
+  | .ok _ =>
+    IO.println s!"  [FAIL] {padRight "manifest/reject_unused_objshape" 34} accepted unused sizeBytes/secretOffsets"
     failed := failed + 1
 
   -- 2. Saved vendor DOIT/DIT allowlist sync verification

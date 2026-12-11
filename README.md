@@ -14,7 +14,7 @@ The evidence that the linter behaves is the built-in self-test and the different
 
 ## What `audit` checks
 
-For every manifest symbol, an all-path fixed-point abstract interpretation over the function's instructions, with abstract values `pub | pubZero | sec | objPtr id off | objAny id | spOff off | glob`:
+For every manifest symbol, a bounded fixed-point abstract interpretation over reachable direct-branch paths in the function's disassembly (emitting `no-fixpoint` if it does not converge and skipping instructions unreachable from entry), with abstract values `pub | pubZero | sec | objPtr id off | objAny id | spOff off | glob`:
 
 | Finding kind | Meaning |
 |---|---|
@@ -43,7 +43,7 @@ The analysis is meant to **fail closed**: when it does not know something, the v
 ## Assumptions (not checked)
 
 1. **The manifest is the contract.** `.secret.json` is hand-written and nothing checks it against the source. A register that is not listed in `secretRegs` or `objShapes` is **public at entry** and is assumed not to point at anything secret that the function will then treat as public; arguments passed on the stack are public. A wrong or incomplete manifest gives a wrong verdict.
-2. **`secretOffsets` and `sizeBytes` are parsed but not used.** Every byte reachable through an `objShapes` pointer is treated as secret, at any offset; there is no bounds check.
+2. **Whole-object taint, no bounds check.** Every byte reachable through an `objShapes` pointer is treated as secret, at any offset; there is no bounds check. `objShapes` entries carry only `reg` (unused fields such as `sizeBytes` or `secretOffsets` are refused by the parser rather than silently ignored).
 3. **Allocator allowlist.** Calls to `malloc`, `calloc`, `realloc`, `aligned_alloc`, `memalign`, `valloc`, `pvalloc`, `posix_memalign`, the `mi_*alloc*` family and `lean_alloc_*` return a public pointer; `free`, `__wrap_free`, `mi_free`, `lean_free_object`, `lean_free_small`, `lean_free_small_object`, `lean_dealloc` are deallocators (`isAllocTarget` / `isFreeTarget` in `Audit.lean`). Matching is by symbol name as printed by `objdump`, except Mach-O symbol-stub targets (`S_SYMBOL_STUBS`), which are resolved directly from the binary's `LC_SYMTAB` / `LC_DYSYMTAB` indirect symbol table (unresolved stub entries fail closed as `<unresolved-stub>`).
 4. **Global data is public.** Anything addressed rip-relative, absolutely or segment-relative (and anything reached through such an address with a public index) is public when loaded. A callee that stashes a secret in a global and a caller that reads it back are not connected. Storing a secret to a global is reported.
 5. **Callees follow the ABI.** Callee-saved registers and the stack pointer survive a call, and a callee writes into the caller's frame only through a pointer it was given.
@@ -104,6 +104,10 @@ clang -O3 oracles/stubs.c -o oracles/build/stubs                 # non-tail stub
 ./.lake/build/bin/lean-bincheck audit \
   --manifest oracles/stubs.secret.json \
   --binary oracles/build/stubs
+clang -O3 oracles/shifts.c -o oracles/build/shifts               # public vs secret shift counts (add -mbmi2 on x86-64)
+./.lake/build/bin/lean-bincheck audit \
+  --manifest oracles/shifts.secret.json \
+  --binary oracles/build/shifts
 # On x86-64, also link and audit the hand-written counterexamples:
 clang -O3 oracles/corpus.c oracles/cx.s -o oracles/build/corpus
 ./.lake/build/bin/lean-bincheck audit \
@@ -111,7 +115,7 @@ clang -O3 oracles/corpus.c oracles/cx.s -o oracles/build/corpus
   --binary oracles/build/corpus
 ```
 
-The corpus manifest expects 3 `CLEAN` kernels and 5 caught mutations; the stubs manifest expects 2 `CLEAN` non-tail stub callers and 2 caught stub mutations; the `cx` manifest expects all six counterexamples to `FAIL`. Unlinked `.o` object files are refused fail-closed (`MH_OBJECT` / `ET_REL`). The command exits non-zero if a symbol marked `"expectClean": false` is reported `CLEAN`.
+The corpus manifest expects 3 `CLEAN` kernels and 5 caught mutations; the stubs manifest expects 2 `CLEAN` non-tail stub callers and 2 caught stub mutations; the shifts manifest expects 2 `CLEAN` public/immediate shifts and 4 caught secret-count shifts; the `cx` manifest expects all six counterexamples to `FAIL`. Unlinked `.o` object files are refused fail-closed (`MH_OBJECT` / `ET_REL`). The command exits non-zero if a symbol marked `"expectClean": false` is reported `CLEAN`.
 
 Optional flags:
 - `--isa auto|x86_64|arm64` — override ISA detection from binary/`objdump` headers.
@@ -134,7 +138,7 @@ python3 oracles/run_valgrind_oracle.py --require-valgrind
 
 ## `.secret.json` Manifest Format
 
-Written by hand, per binary. `secretRegs` are registers holding a secret value at entry; `objShapes` are registers holding a pointer to a secret object; `pubRegs` is documentation only, because every register not listed elsewhere is already public. `sizeBytes` and `secretOffsets` are required by the parser but not used by the analysis. `expectWipeBytes` is the number of distinct object bytes that must be explicitly zero-stored at every `free` / return. `expectClean: false` with `expectedKinds` marks a negative control.
+Written by hand, per binary. `secretRegs` are registers holding a secret value at entry; `objShapes` are registers holding a pointer to a secret object (each entry carries only `reg`; unsupported fields like `sizeBytes` or `secretOffsets` are rejected so manifests cannot imply unchecked offset or bounds filtering); `pubRegs` is documentation only, because every register not listed elsewhere is already public; `tier` is a report label only. `expectWipeBytes` is the number of distinct object bytes that must be explicitly zero-stored at every `free` / return. `expectClean: false` with `expectedKinds` marks a negative control.
 
 ```json
 {
@@ -145,7 +149,7 @@ Written by hand, per binary. `secretRegs` are registers holding a secret value a
       "secretRegs": [],
       "pubRegs": [],
       "objShapes": [
-        { "reg": "arg0", "sizeBytes": 32, "secretOffsets": [0, 8, 16, 24] }
+        { "reg": "arg0" }
       ],
       "expectWipeBytes": 32,
       "tier": "fast"
