@@ -2,7 +2,7 @@
 """
 Oracle 3 — Valgrind `ctgrind` Differential Meta-Oracle for `lean-bincheck` (Linux).
 
-Cross-checks every corpus symbol between `lean-bincheck` (static all-path ELF audit)
+Cross-checks every corpus symbol between `lean-bincheck` (bounded fixed-point ELF disassembly audit)
 and Valgrind Memcheck (`VALGRIND_MAKE_MEM_UNDEFINED` + `--error-exitcode=9`):
   - FAILS NON-ZERO if `lean-bincheck = CLEAN` AND `Valgrind = LEAK` (soundness bug!).
   - Confirms Valgrind itself catches `bc_mut_branch` (oracle liveness check).

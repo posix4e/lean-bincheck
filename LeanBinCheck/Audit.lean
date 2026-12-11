@@ -1,5 +1,6 @@
 import LeanBinCheck.Manifest
 import LeanBinCheck.Doit
+import LeanBinCheck.Binary
 
 /-!
 # Multi-ISA Disassembly-Text Parser and Static Taint/Residue Linter
@@ -13,6 +14,7 @@ Implements:
    (`auditFn : Isa → SymbolSpec → FnIR → AuditReport`), reporting:
    - secret-dependent conditional branches and indirect jumps/calls (`secretBranches`)
    - secret-dependent memory addresses (`secretAddrs`)
+   - secret-dependent variable shift/rotate counts (`secretShiftCounts`)
    - non-DOIT / non-DIT instructions on secret operands (`nonDoitOps`)
    - secrets stored where they cannot be tracked (`untracked-secret-store`)
    - stack spills (`secretSpillStores`, `liveSecretSlotsAtCall`, `unwipedSecretSlotsAtRet`)
@@ -27,6 +29,7 @@ namespace LeanBinCheck.Audit
 
 open LeanBinCheck.Manifest
 open LeanBinCheck.Doit
+open LeanBinCheck.Binary
 
 /-! ## Section 1: Multi-ISA Instruction IR -/
 
@@ -273,7 +276,7 @@ private def parseArm64Mem (tok : String) : Option Operand :=
       some (.mem bn idxOpt 0 scale)
     | [] => none
 
-private def parseArm64Operand (tok : String) : Operand :=
+private def parseArm64Operand (isCtrlFlow : Bool) (tok : String) : Operand :=
   let t := trimStr tok
   if strStartsWith t "#" then
     .imm ((parseIntLit? (t.drop 1).toString).getD 0)
@@ -287,9 +290,14 @@ private def parseArm64Operand (tok : String) : Operand :=
       let addrStr := match t.splitOn " " with | h :: _ => h | [] => ""
       .label lbl (parseHexNat? addrStr)
     | none =>
-      match parseIntLit? t with
-      | some n => .imm n
-      | none   => .label t none
+      if isCtrlFlow then
+        match parseHexNat? t with
+        | some a => .label t (some a)
+        | none   => .label t none
+      else
+        match parseIntLit? t with
+        | some n => .imm n
+        | none   => .label t none
 
 private def isHexByteToken (s : String) : Bool :=
   let cs := s.toList
@@ -434,9 +442,17 @@ private def arm64RegTokWidth (tok : String) : Nat :=
 
 /-- Per-register access width of an ARM64 load/store, from its mnemonic and first register. -/
 private def arm64InstrWidth (m : String) (rawOps : List String) : Nat :=
-  if m ∈ ["ldrb", "strb", "ldurb", "sturb", "ldrsb", "ldursb"] then 1
-  else if m ∈ ["ldrh", "strh", "ldurh", "sturh", "ldrsh", "ldursh"] then 2
-  else if m ∈ ["ldrsw", "ldursw", "ldpsw"] then 4
+  if m ∈ [
+      "ldrb", "strb", "ldurb", "sturb", "ldrsb", "ldursb",
+      "ldarb", "ldaprb", "ldapurb", "ldapursb", "ldlarb", "ldtrb", "ldtrsb",
+      "stlrb", "stllrb", "stlurb", "sttrb"
+    ] then 1
+  else if m ∈ [
+      "ldrh", "strh", "ldurh", "sturh", "ldrsh", "ldursh",
+      "ldarh", "ldaprh", "ldapurh", "ldapursh", "ldlarh", "ldtrh", "ldtrsh",
+      "stlrh", "stllrh", "stlurh", "sttrh"
+    ] then 2
+  else if m ∈ ["ldrsw", "ldursw", "ldpsw", "ldapursw", "ldtrsw"] then 4
   else match rawOps with
     | t :: _ => arm64RegTokWidth t
     | []     => 0
@@ -499,7 +515,8 @@ def classifyLine (isa : Isa) (line : String) : LineParse :=
                          width := w, wrWidth := ww, dstNarrow := narrow }
               | .arm64 =>
                 let w := arm64InstrWidth mnem rawOps
-                .instr { addr, mnemonic := mnem, operands := rawOps.map parseArm64Operand, raw := trimmed,
+                let isCtrlFlow := isBranchOp .arm64 mnem || isCallOp .arm64 mnem
+                .instr { addr, mnemonic := mnem, operands := rawOps.map (parseArm64Operand isCtrlFlow), raw := trimmed,
                          width := w, wrWidth := w }
     | [] => .bad
 
@@ -540,6 +557,26 @@ def parseObjdump (isa : Isa) (text : String) : List FnIR :=
             | .skip      => go rest (some nm) curIns curBad acc
             | .bad       => go rest (some nm) curIns (trimStr ln :: curBad) acc
   go lines none [] [] []
+
+/-- Replace branch/call target labels that point into Mach-O symbol stubs with
+    their symbol-table names (or `"<unresolved-stub>"` when a stub address cannot
+    be resolved), discarding `objdump`'s broken `<_sym+0x...>` annotations. -/
+def resolveFnStubs (stubs : MachOStubTable) (fn : FnIR) : FnIR :=
+  if stubs.entries.isEmpty && stubs.ranges.isEmpty then fn
+  else
+    let rewriteOp : Operand → Operand
+      | .label oldName (some addr) =>
+        match stubs.lookup? addr with
+        | some sym => .label sym (some addr)
+        | none =>
+          if stubs.inStubSection addr then .label "<unresolved-stub>" (some addr)
+          else .label oldName (some addr)
+      | other => other
+    let rewriteInstr (ins : Instr) : Instr :=
+      if isBranchOp fn.isa ins.mnemonic || isCallOp fn.isa ins.mnemonic then
+        { ins with operands := ins.operands.map rewriteOp }
+      else ins
+    { fn with instrs := fn.instrs.map rewriteInstr }
 
 /-- Look up a manifest symbol name inside parsed `FnIR`s (matching Mach-O `_sym` or ELF `sym`). -/
 def findSymbolFn (fns : List FnIR) (sym : String) : Option FnIR :=
@@ -789,7 +826,7 @@ def readsCarry (isa : Isa) (mnem : String) : Bool :=
   let m := normMnem mnem
   match isa with
   | .x86_64 => (x86SplitSuffix m).1 ∈ ["adc", "sbb", "rcl", "rcr", "adcx", "adox"]
-  | .arm64  => m ∈ ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"]
+  | .arm64  => m ∈ ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs", "cfinv"]
 
 /-- x86-64 branches that test `%rcx` rather than (or as well as) the flags. -/
 def isX86RcxBranch (mnem : String) : Bool :=
@@ -902,13 +939,137 @@ def instrHasSecretAddr (isa : Isa) (ins : Instr) (st : AbsState) : Bool :=
   if isNopMnem ins.mnemonic || isLeaMnem ins.mnemonic then false
   else ins.operands.any (memOpHasSecretAddr isa st)
 
+private def arm64LoadMnems : List String := [
+  "ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw",
+  "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw",
+  "ldar", "ldarb", "ldarh",
+  "ldlar", "ldlarb", "ldlarh",
+  "ldapr", "ldaprb", "ldaprh",
+  "ldapur", "ldapurb", "ldapurh", "ldapursb", "ldapursh", "ldapursw",
+  "ldtr", "ldtrb", "ldtrh", "ldtrsb", "ldtrsh", "ldtrsw",
+  "ldraa", "ldrab"
+]
+
+private def arm64PairLoadMnems : List String := [
+  "ldp", "ldpsw", "ldnp", "ldap", "ldapp", "ldiapp", "ldtnp", "ldtp"
+]
+
+private def arm64PairStoreMnems : List String := [
+  "stp", "stnp", "stlp", "stilp", "sttnp", "sttp"
+]
+
+/-- ARM64 scalar instructions of the shape `op dst, src...` with no implicit operands. -/
+private def arm64AluMnems : List String := [
+  "mov", "movz", "movn", "mvn",
+  "add", "adds", "adc", "adcs", "sub", "subs", "sbc", "sbcs", "neg", "negs", "ngc", "ngcs",
+  "abs", "smax", "smin", "umax", "umin",
+  "mul", "madd", "msub", "mneg", "umull", "smull", "umulh", "smulh",
+  "umaddl", "smaddl", "umsubl", "smsubl", "smnegl", "umnegl", "udiv", "sdiv",
+  "and", "ands", "bic", "bics", "orr", "orn", "eor", "eon",
+  "lsl", "lsr", "asr", "ror", "lslv", "lsrv", "asrv", "rorv",
+  "extr", "sbfm", "ubfm", "sbfx", "ubfx", "sbfiz", "ubfiz",
+  "sxtb", "sxth", "sxtw", "uxtb", "uxth",
+  "rev", "rev16", "rev32", "rev64", "rbit", "clz", "cls", "ctz", "cnt",
+  "crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx"
+]
+
+/-- ARM64 instructions that also read their destination register. -/
+private def arm64InsertMnems : List String := ["movk", "bfm", "bfi", "bfxil", "bfc"]
+
+/-- x86-64 `op a, b, dst` with `dst := f(a, b)`. -/
+private def x86ThreeOpBases : List String :=
+  ["imul", "andn", "shlx", "shrx", "sarx", "rorx", "bextr", "bzhi", "pdep", "pext"]
+
+/-- True if `ins` is a variable-count shift or rotate whose shift-count operand is secret.
+    Covers x86-64 `shl`/`sal`/`shr`/`sar`/`rol`/`ror`/`rcl`/`rcr` (`%cl`), `shld`/`shrd`
+    (explicit or implicit `%cl`), BMI2 `shlx`/`shrx`/`sarx` (AT&T first operand), and
+    ARM64 `lslv`/`lsrv`/`asrv`/`rorv` plus their preferred register-count aliases
+    `lsl`/`lsr`/`asr`/`ror dst, src, reg`. Immediate and public shift counts return `false`. -/
+def instrHasSecretShiftCount (isa : Isa) (ins : Instr) (st : AbsState) : Bool :=
+  match isa with
+  | .x86_64 =>
+    let m := x86StripPrefix (normMnem ins.mnemonic)
+    let b := (x86SplitSuffix m).1
+    if b ∈ ["shl", "sal", "shr", "sar", "rol", "ror", "rcl", "rcr"] then
+      match ins.operands with
+      | [.imm _, _] => false
+      | [cnt, _]    => (evalAbsOperand .x86_64 st 1 cnt).isSecret
+      | [_]         => false
+      | _           => false
+    else if b ∈ ["shld", "shrd"] then
+      match ins.operands with
+      | [.imm _, _, _] => false
+      | [cnt, _, _]    => (evalAbsOperand .x86_64 st 1 cnt).isSecret
+      | [_, _]         => (st.getRegRaw .x86_64 "rcx").isSecret
+      | _              => false
+    else if b ∈ ["shlx", "shrx", "sarx"] then
+      match ins.operands with
+      | [cnt, _, _] => (evalAbsOperand .x86_64 st ins.width cnt).isSecret
+      | _           => true
+    else false
+  | .arm64 =>
+    let m := normMnem ins.mnemonic
+    if m ∈ ["lslv", "lsrv", "asrv", "rorv", "lsl", "lsr", "asr", "ror"] then
+      match ins.operands with
+      | [_, _, .imm _] => false
+      | [_, _, cnt]    => (evalAbsOperand .arm64 st ins.width cnt).isSecret
+      | _              => m ∈ ["lslv", "lsrv", "asrv", "rorv"]
+    else false
+
 def instrTouchesSecret (isa : Isa) (ins : Instr) (st : AbsState) : Bool :=
-  let opSec := ins.operands.any (fun op => (evalAbsOperand isa st ins.width op).isSecret)
-  let flgSec := (isCondSelectMnem isa ins.mnemonic || readsCarry isa ins.mnemonic) && st.flagsTaint
-  let implDivSec :=
-    isa == .x86_64 && isDivOp .x86_64 ins.mnemonic &&
-    ((st.getRegRaw .x86_64 "rax").isSecret || (st.getRegRaw .x86_64 "rdx").isSecret)
-  opSec || flgSec || implDivSec
+  if isNopMnem ins.mnemonic then false
+  else
+    let readOps : List Operand :=
+      match isa with
+      | .arm64 =>
+        let m := normMnem ins.mnemonic
+        if m ∈ arm64PairLoadMnems then ins.operands.drop 2
+        else if m ∈ arm64LoadMnems || m ∈ arm64AluMnems || isCondSelectMnem .arm64 m ||
+                m == "adr" || m == "adrp" then
+          match ins.operands with
+          | .reg _ :: srcs => srcs
+          | ops            => ops
+        else ins.operands
+      | .x86_64 =>
+        let m := x86StripPrefix (normMnem ins.mnemonic)
+        let b := (x86SplitSuffix m).1
+        let lastIsReg : Bool := match ins.operands.getLast? with | some (.reg _) => true | _ => false
+        if !ins.dstNarrow && lastIsReg then
+          if isX86MovMnem m || b == "mov" || b == "movabs" || b == "movbe" || b == "lea" then
+            ins.operands.dropLast
+          else if strStartsWith m "set" then
+            []
+          else if b ∈ x86ThreeOpBases && ins.operands.length == 3 then
+            ins.operands.dropLast
+          else if b ∈ ["bsf", "bsr", "tzcnt", "lzcnt", "popcnt", "blsi", "blsr", "blsmsk"] &&
+                  ins.operands.length == 2 then
+            ins.operands.dropLast
+          else if b == "mulx" && ins.operands.length == 3 then
+            ins.operands.take 1
+          else ins.operands
+        else ins.operands
+    let opSec := readOps.any (fun op => (evalAbsOperand isa st ins.width op).isSecret)
+    let flgSec := (isCondSelectMnem isa ins.mnemonic || readsCarry isa ins.mnemonic) && st.flagsTaint
+    let implSec :=
+      match isa with
+      | .x86_64 =>
+        let m := x86StripPrefix (normMnem ins.mnemonic)
+        let b := (x86SplitSuffix m).1
+        let raxSec := (st.getRegRaw .x86_64 "rax").isSecret
+        let rdxSec := (st.getRegRaw .x86_64 "rdx").isSecret
+        let rcxSec := (st.getRegRaw .x86_64 "rcx").isSecret
+        (isDivOp .x86_64 m && (raxSec || rdxSec)) ||
+        ((b == "mul" || b == "imul") && ins.operands.length == 1 && raxSec) ||
+        (b == "mulx" && rdxSec) ||
+        (b == "cmpxchg" && raxSec) ||
+        (m ∈ ["cbw", "cbtw", "cwde", "cwtl", "cdqe", "cltq", "cwd", "cwtd", "cdq", "cltd", "cqo", "cqto"] && raxSec) ||
+        (b ∈ ["shld", "shrd"] && ins.operands.length == 2 && rcxSec) ||
+        ((m == "leave" || m == "leaveq") &&
+          match st.getRegRaw .x86_64 "rbp" with
+          | .spOff off => st.isStackSecret off 8
+          | v          => v.isSecret)
+      | .arm64 => false
+    opSec || flgSec || implSec
 
 def instrIsNonDoitViolation (isa : Isa) (ins : Instr) (st : AbsState) : Bool :=
   if isBranchOp isa ins.mnemonic || isCallOp isa ins.mnemonic || isRetOp isa ins.mnemonic then
@@ -995,25 +1156,6 @@ private def unmodelledStep (isa : Isa) (ins : Instr) (st : AbsState) (why : Stri
 
 /-! #### ARM64 -/
 
-private def arm64LoadMnems : List String :=
-  ["ldr", "ldrb", "ldrh", "ldrsb", "ldrsh", "ldrsw", "ldur", "ldurb", "ldurh", "ldursb", "ldursh", "ldursw"]
-
-/-- ARM64 scalar instructions of the shape `op dst, src...` with no implicit operands. -/
-private def arm64AluMnems : List String := [
-  "mov", "movz", "movn", "mvn",
-  "add", "adds", "adc", "adcs", "sub", "subs", "sbc", "sbcs", "neg", "negs", "ngc", "ngcs",
-  "mul", "madd", "msub", "mneg", "umull", "smull", "umulh", "smulh",
-  "umaddl", "smaddl", "umsubl", "smsubl", "udiv", "sdiv",
-  "and", "ands", "bic", "bics", "orr", "orn", "eor", "eon",
-  "lsl", "lsr", "asr", "ror", "lslv", "lsrv", "asrv", "rorv",
-  "extr", "sbfm", "ubfm", "sbfx", "ubfx", "sbfiz", "ubfiz",
-  "sxtb", "sxth", "sxtw", "uxtb", "uxth", "uxtw",
-  "rev", "rev16", "rev32", "rbit", "clz", "cls"
-]
-
-/-- ARM64 instructions that also read their destination register. -/
-private def arm64InsertMnems : List String := ["movk", "bfm", "bfi", "bfxil", "bfc"]
-
 /-- Apply pre-index or post-index writeback to the base register of a load/store. -/
 private def arm64Writeback (st : AbsState) (memOp : Operand) (pre : Bool) (post : Option Int) : AbsState :=
   match memOp with
@@ -1039,7 +1181,7 @@ def stepArm64Abs (ins : Instr) (st : AbsState) : StepOut :=
     | .imm k :: .mem b i d s :: restRev => ((.mem b i d s :: restRev).reverse, some k)
     | _ => (ops, none)
   let pairStep := if w == 0 then 8 else w
-  if m == "stp" then
+  if m ∈ arm64PairStoreMnems then
     match memOps with
     | [src1, src2, .mem base idx disp sc] =>
       let v1 := ev src1
@@ -1055,7 +1197,7 @@ def stepArm64Abs (ins : Instr) (st : AbsState) : StepOut :=
       let o1 := stepStoreAbs .arm64 w w v.isZero v (.mem base idx disp sc) o
       { o1 with st := arm64Writeback o1.st (.mem base idx disp sc) pre post }
     | _ => bad "operand shape"
-  else if m == "ldp" || m == "ldpsw" then
+  else if m ∈ arm64PairLoadMnems then
     match memOps with
     | [.reg d1, .reg d2, .mem base idx disp sc] =>
       let v1 := ev (.mem base idx disp sc)
@@ -1071,8 +1213,10 @@ def stepArm64Abs (ins : Instr) (st : AbsState) : StepOut :=
       { st := st1.setReg .arm64 d v }
     | [.reg d, .label _ _] => { st := st.setReg .arm64 d .pub }   -- pc-relative literal: global data
     | _ => bad "operand shape"
-  else if m == "cmp" || m == "cmn" || m == "tst" then
+  else if m == "cmp" || m == "cmn" || m == "tst" || m == "rmif" || m == "setf8" || m == "setf16" then
     { st := { st with flagsTaint := ops.any (fun op => (ev op).isSecret) } }
+  else if m == "cfinv" then
+    { st }
   else if m == "ccmp" || m == "ccmn" then
     { st := { st with flagsTaint := st.flagsTaint || ops.any (fun op => (ev op).isSecret) } }
   else if isCondSelectMnem .arm64 m then
@@ -1140,10 +1284,6 @@ private def x86TwoOpBases : List String := [
   "imul", "bts", "btr", "btc", "bsf", "bsr", "tzcnt", "lzcnt", "popcnt",
   "adcx", "adox", "crc32", "blsi", "blsr", "blsmsk"
 ]
-
-/-- `op a, b, dst` with `dst := f(a, b)`. -/
-private def x86ThreeOpBases : List String :=
-  ["imul", "andn", "shlx", "shrx", "sarx", "rorx", "bextr", "bzhi", "pdep", "pext"]
 
 /-- `op dst` with `dst := f(dst)`. -/
 private def x86OneOpBases : List String :=
@@ -1309,7 +1449,7 @@ def stepX86Abs (ins : Instr) (st : AbsState) : StepOut :=
       let v := arithVal (arithVal (ev a) (ev c)) (ev dst)
       withFlags (assignAbs .x86_64 ins false dst v o) v
     | [c, dst] =>
-      let v := arithVal (ev c) (ev dst)
+      let v := arithVal (arithVal (st.getRegRaw .x86_64 "rcx") (ev c)) (ev dst)
       withFlags (assignAbs .x86_64 ins false dst v o) v
     | _ => bad "operand shape"
   else if b ∈ x86ThreeOpBases && ops.length == 3 then
@@ -1507,6 +1647,7 @@ structure AuditReport where
   instrCount              : Nat
   secretBranches          : Nat
   secretAddrs             : Nat
+  secretShiftCounts       : Nat := 0
   nonDoitOps              : List String
   secretSpillStores       : Nat
   liveSecretSlotsAtCall   : Nat
@@ -1536,8 +1677,8 @@ private def isGlobalSlotJump (ins : Instr) : Bool :=
 
 /-- Audit a single disassembled function `fn` against its `.secret.json` `SymbolSpec`.
 
-Finding kinds: `secret-branch`, `secret-indirect-branch`, `secret-addr`, `non-doit`,
-`untracked-secret-store`, `unwiped-stack-spill`, `missing-wipe`, `assert-call`,
+Finding kinds: `secret-branch`, `secret-indirect-branch`, `secret-addr`, `secret-shift-count`,
+`non-doit`, `untracked-secret-store`, `unwiped-stack-spill`, `missing-wipe`, `assert-call`,
 `outlined-call`, and the fail-closed kinds `unparsed-line`, `unmodelled-instruction`
 and `no-fixpoint`. -/
 def auditFn (isa : Isa) (spec : SymbolSpec) (fn : FnIR) : AuditReport := Id.run do
@@ -1548,6 +1689,7 @@ def auditFn (isa : Isa) (spec : SymbolSpec) (fn : FnIR) : AuditReport := Id.run 
   let entryAddr := (fn.instrs.head?.map Instr.addr).getD 0
   let mut secBr : Nat := 0
   let mut secAddr : Nat := 0
+  let mut secShift : Nat := 0
   let mut nonDoit : List String := []
   let mut spillStores : Nat := 0
   let mut liveCall : Nat := 0
@@ -1585,6 +1727,9 @@ def auditFn (isa : Isa) (spec : SymbolSpec) (fn : FnIR) : AuditReport := Id.run 
     if instrHasSecretAddr isa ins st then
       secAddr := secAddr + 1
       viols := viols.push (mk "secret-addr" s!"secret-dependent memory address in `{ins.mnemonic}`")
+    if instrHasSecretShiftCount isa ins st then
+      secShift := secShift + 1
+      viols := viols.push (mk "secret-shift-count" s!"secret-dependent shift count in `{ins.mnemonic}`")
     if instrIsNonDoitViolation isa ins st then
       let tag := match isa with | .x86_64 => "non-DOIT" | .arm64 => "non-DIT"
       nonDoit := nonDoit ++ [ins.mnemonic]
@@ -1642,6 +1787,7 @@ def auditFn (isa : Isa) (spec : SymbolSpec) (fn : FnIR) : AuditReport := Id.run 
     instrCount              := fn.instrs.length
     secretBranches          := secBr
     secretAddrs             := secAddr
+    secretShiftCounts       := secShift
     nonDoitOps              := nonDoit
     secretSpillStores       := spillStores
     liveSecretSlotsAtCall   := liveCall

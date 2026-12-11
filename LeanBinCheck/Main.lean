@@ -1,5 +1,6 @@
 import LeanBinCheck.Manifest
 import LeanBinCheck.Doit
+import LeanBinCheck.Binary
 import LeanBinCheck.Audit
 
 /-!
@@ -12,6 +13,7 @@ Commands:
 
 open LeanBinCheck.Manifest
 open LeanBinCheck.Doit
+open LeanBinCheck.Binary
 open LeanBinCheck.Audit
 
 private def padRight (s : String) (w : Nat) : String :=
@@ -47,6 +49,7 @@ private def reportToJson (spec : SymbolSpec) (r : AuditReport) : JsonVal :=
     ("instrCount", .jInt (Int.ofNat r.instrCount)),
     ("secretBranches", .jInt (Int.ofNat r.secretBranches)),
     ("secretAddrs", .jInt (Int.ofNat r.secretAddrs)),
+    ("secretShiftCounts", .jInt (Int.ofNat r.secretShiftCounts)),
     ("nonDoitOps", .jArr (r.nonDoitOps.map .jStr)),
     ("secretSpillStores", .jInt (Int.ofNat r.secretSpillStores)),
     ("liveSecretSlotsAtCall", .jInt (Int.ofNat r.liveSecretSlotsAtCall)),
@@ -92,6 +95,7 @@ private structure SelfTestCase where
   isa           : Isa
   spec          : SymbolSpec
   disasm        : String
+  stubs         : MachOStubTable := {}
   expectClean   : Bool
   expectedKinds : List String := []
 
@@ -103,8 +107,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_ct_eq",
       objShapes := [
-        { reg := "rdi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] },
-        { reg := "rsi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }
+        { reg := "rdi" },
+        { reg := "rsi" }
       ]
     }
     disasm :=
@@ -143,7 +147,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "bc_wipe_explicit",
-      objShapes := [{ reg := "rdi", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "rdi" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -162,8 +166,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_mut_branch",
       objShapes := [
-        { reg := "rdi", sizeBytes := 32 },
-        { reg := "rsi", sizeBytes := 32 }
+        { reg := "rdi" },
+        { reg := "rsi" }
       ]
     }
     disasm :=
@@ -208,7 +212,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/mut_non_doit_lock"
     isa := .x86_64
-    spec := { symbol := "bc_mut_lock", objShapes := [{ reg := "rdi", sizeBytes := 8 }] }
+    spec := { symbol := "bc_mut_lock", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000001160 <bc_mut_lock>:\n" ++
       "    1160:\tf0 48 83 07 01       \tlock addq $0x1,(%rdi)\n" ++
@@ -232,7 +236,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "bc_mut_dse_wipe",
-      objShapes := [{ reg := "rdi", sizeBytes := 32 }],
+      objShapes := [{ reg := "rdi" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -280,8 +284,8 @@ private def selfTestCases : List SelfTestCase := [
     spec := {
       symbol := "bc_ct_eq",
       objShapes := [
-        { reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] },
-        { reg := "x1", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }
+        { reg := "x0" },
+        { reg := "x1" }
       ]
     }
     disasm :=
@@ -316,7 +320,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_wipe_explicit",
-      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -334,7 +338,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_mut_branch",
-      objShapes := [{ reg := "x0", sizeBytes := 32 }, { reg := "x1", sizeBytes := 32 }]
+      objShapes := [{ reg := "x0" }, { reg := "x1" }]
     }
     disasm :=
       "00000001000004cc <_bc_mut_branch>:\n" ++
@@ -378,7 +382,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/mut_non_dit_atomic"
     isa := .arm64
-    spec := { symbol := "bc_mut_atomic", objShapes := [{ reg := "x0", sizeBytes := 8 }] }
+    spec := { symbol := "bc_mut_atomic", objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100000538 <_bc_mut_atomic>:\n" ++
       "100000538: c85f7c08    \tldxr\tx8, [x0]\n" ++
@@ -402,7 +406,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .arm64
     spec := {
       symbol := "bc_mut_dse_wipe",
-      objShapes := [{ reg := "x0", sizeBytes := 32 }],
+      objShapes := [{ reg := "x0" }],
       expectWipeBytes := 32
     }
     disasm :=
@@ -447,7 +451,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_narrow_store"
     isa := .x86_64
-    spec := { symbol := "fc_narrow_store", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_narrow_store", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002000 <fc_narrow_store>:\n" ++
       "    2000:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -471,7 +475,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_overlap_load"
     isa := .x86_64
-    spec := { symbol := "fc_overlap_load", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_overlap_load", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002040 <fc_overlap_load>:\n" ++
       "    2040:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -492,7 +496,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_narrow_reg_write"
     isa := .x86_64
-    spec := { symbol := "fc_narrow_reg_write", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_narrow_reg_write", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002070 <fc_narrow_reg_write>:\n" ++
       "    2070:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -508,7 +512,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_call_result"
     isa := .x86_64
-    spec := { symbol := "fc_call_result", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002080 <fc_call_result>:\n" ++
       "    2080:\t48 83 ec 08          \tsub    $0x8,%rsp\n" ++
@@ -525,7 +529,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_call_out_param"
     isa := .x86_64
-    spec := { symbol := "fc_call_out_param", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_out_param", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000020a0 <fc_call_out_param>:\n" ++
       "    20a0:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
@@ -560,7 +564,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_ptr_add_reg"
     isa := .x86_64
-    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000020e0 <fc_ptr_add_reg>:\n" ++
       "    20e0:\t48 89 f8             \tmov    %rdi,%rax\n" ++
@@ -577,7 +581,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_lea_index"
     isa := .x86_64
-    spec := { symbol := "fc_lea_index", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_lea_index", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002100 <fc_lea_index>:\n" ++
       "    2100:\t48 8d 04 f7          \tlea    (%rdi,%rsi,8),%rax\n" ++
@@ -593,7 +597,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_ptr_join"
     isa := .x86_64
-    spec := { symbol := "fc_ptr_join", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_join", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002120 <fc_ptr_join>:\n" ++
       "    2120:\t48 89 f8             \tmov    %rdi,%rax\n" ++
@@ -617,7 +621,7 @@ private def selfTestCases : List SelfTestCase := [
     isa := .x86_64
     spec := {
       symbol := "fc_wipe_unknown_offset", pubRegs := ["rsi"],
-      objShapes := [{ reg := "rdi", sizeBytes := 32 }], expectWipeBytes := 32
+      objShapes := [{ reg := "rdi" }], expectWipeBytes := 32
     }
     disasm :=
       "0000000000002140 <fc_wipe_unknown_offset>:\n" ++
@@ -637,7 +641,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_untracked_load"
     isa := .x86_64
-    spec := { symbol := "fc_untracked_load", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_load", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002170 <fc_untracked_load>:\n" ++
       "    2170:\t48 8b 0e             \tmov    (%rsi),%rcx\n" ++
@@ -652,7 +656,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_untracked_store"
     isa := .x86_64
-    spec := { symbol := "fc_untracked_store", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_store", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002180 <fc_untracked_store>:\n" ++
       "    2180:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -666,7 +670,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_global_load_public"
     isa := .x86_64
-    spec := { symbol := "fc_global_load_public", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_global_load_public", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "0000000000002190 <fc_global_load_public>:\n" ++
       "    2190:\t48 8b 05 69 1e 00 00 \tmov    0x1e69(%rip),%rax        # 4000 <fc_flag>\n" ++
@@ -705,7 +709,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_secret_indirect_jmp"
     isa := .x86_64
-    spec := { symbol := "fc_secret_indirect_jmp", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_secret_indirect_jmp", objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000021c0 <fc_secret_indirect_jmp>:\n" ++
       "    21c0:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
@@ -717,7 +721,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "x86_64/fc_sbb_secret_carry"
     isa := .x86_64
-    spec := { symbol := "fc_sbb_secret_carry", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    spec := { symbol := "fc_sbb_secret_carry", pubRegs := ["rsi"], objShapes := [{ reg := "rdi" }] }
     disasm :=
       "00000000000021d0 <fc_sbb_secret_carry>:\n" ++
       "    21d0:\t48 3b 37             \tcmp    (%rdi),%rsi\n" ++
@@ -733,7 +737,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_call_result"
     isa := .arm64
-    spec := { symbol := "fc_call_result", objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002000 <_fc_call_result>:\n" ++
       "100002000: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
@@ -748,7 +752,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_ptr_add_reg"
     isa := .arm64
-    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["x1"], objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002020 <_fc_ptr_add_reg>:\n" ++
       "100002020: 8b010008    \tadd\tx8, x0, x1\n" ++
@@ -762,7 +766,7 @@ private def selfTestCases : List SelfTestCase := [
   {
     name := "arm64/fc_untracked_load"
     isa := .arm64
-    spec := { symbol := "fc_untracked_load", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    spec := { symbol := "fc_untracked_load", pubRegs := ["x1"], objShapes := [{ reg := "x0" }] }
     disasm :=
       "0000000100002040 <_fc_untracked_load>:\n" ++
       "100002040: f9400029    \tldr\tx9, [x1]\n" ++
@@ -771,11 +775,569 @@ private def selfTestCases : List SelfTestCase := [
       "10000204c: d65f03c0    \tret\n"
     expectClean := false
     expectedKinds := ["secret-branch"]
+  },
+  -- ==================== ARM64 MACH-O STUB RESOLUTION (issue #4) ====================
+  -- Non-tail `bl` to `_free` mis-labelled `<_malloc+0x...>` by objdump, resolved via stub table.
+  {
+    name := "arm64/macho_nontail_bl_free"
+    isa := .arm64
+    spec := {
+      symbol := "bc_wipe_nontail_free",
+      objShapes := [{ reg := "x0" }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "0000000100000410 <_bc_wipe_nontail_free>:\n" ++
+      "100000410: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000414: 910003fd    \tmov\tx29, sp\n" ++
+      "100000418: f900001f    \tstr\txzr, [x0]\n" ++
+      "10000041c: f900041f    \tstr\txzr, [x0, #0x8]\n" ++
+      "100000420: f900081f    \tstr\txzr, [x0, #0x10]\n" ++
+      "100000424: f9000c1f    \tstr\txzr, [x0, #0x18]\n" ++
+      "100000428: 94000030    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "10000042c: 52800020    \tmov\tw0, #0x1\n" ++
+      "100000430: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "100000434: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Non-tail `bl` to `_free` BEFORE wipe (use-after-free): must catch `missing-wipe` at `bl`.
+  {
+    name := "arm64/macho_uaf_wipe_after_free"
+    isa := .arm64
+    spec := {
+      symbol := "bc_uaf_wipe_after_free",
+      objShapes := [{ reg := "x0" }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "0000000100000438 <_bc_uaf_wipe_after_free>:\n" ++
+      "100000438: a9be4ff4    \tstp\tx20, x19, [sp, #-0x20]!\n" ++
+      "10000043c: a9017bfd    \tstp\tx29, x30, [sp, #0x10]\n" ++
+      "100000440: 910043fd    \tadd\tx29, sp, #0x10\n" ++
+      "100000444: aa0003f3    \tmov\tx19, x0\n" ++
+      "100000448: 94000028    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "10000044c: f900027f    \tstr\txzr, [x19]\n" ++
+      "100000450: f900067f    \tstr\txzr, [x19, #0x8]\n" ++
+      "100000454: f9000a7f    \tstr\txzr, [x19, #0x10]\n" ++
+      "100000458: f9000e7f    \tstr\txzr, [x19, #0x18]\n" ++
+      "10000045c: 52800020    \tmov\tw0, #0x1\n" ++
+      "100000460: a9417bfd    \tldp\tx29, x30, [sp, #0x10]\n" ++
+      "100000464: a8c24ff4    \tldp\tx20, x19, [sp], #0x20\n" ++
+      "100000468: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["missing-wipe"]
+  },
+  -- Non-tail `bl` to `_malloc` mis-labelled `<_malloc+0x...>` resolves to `_malloc` (public return).
+  {
+    name := "arm64/macho_nontail_bl_malloc"
+    isa := .arm64
+    spec := { symbol := "bc_alloc_null_check", pubRegs := ["x0"] }
+    disasm :=
+      "0000000100000470 <_bc_alloc_null_check>:\n" ++
+      "100000470: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000474: 910003fd    \tmov\tx29, sp\n" ++
+      "100000478: 9400001f    \tbl\t0x1000004f4 <_malloc+0x1000004f4>\n" ++
+      "10000047c: b4000040    \tcbz\tx0, 0x100000484 <_bc_alloc_null_check+0x14>\n" ++
+      "100000480: 9400001a    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "100000484: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "100000488: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Non-tail `bl` to `_abort` mis-labelled `<_malloc+0x...>` resolves to `_abort` (`assert-call`).
+  {
+    name := "arm64/macho_nontail_bl_abort"
+    isa := .arm64
+    spec := { symbol := "bc_call_abort_stub", pubRegs := ["x0"] }
+    disasm :=
+      "0000000100000490 <_bc_call_abort_stub>:\n" ++
+      "100000490: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000494: 910003fd    \tmov\tx29, sp\n" ++
+      "100000498: 94000011    \tbl\t0x1000004dc <_malloc+0x1000004dc>\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["assert-call"]
+  },
+  -- Unlabelled bare-address `bl 0x1000004e8` resolves via stub table.
+  {
+    name := "arm64/macho_bare_addr_stub"
+    isa := .arm64
+    spec := {
+      symbol := "bc_wipe_bare_stub",
+      objShapes := [{ reg := "x0" }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "00000001000004a0 <_bc_wipe_bare_stub>:\n" ++
+      "1000004a0: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "1000004a4: f900001f    \tstr\txzr, [x0]\n" ++
+      "1000004a8: f900041f    \tstr\txzr, [x0, #0x8]\n" ++
+      "1000004ac: f900081f    \tstr\txzr, [x0, #0x10]\n" ++
+      "1000004b0: f9000c1f    \tstr\txzr, [x0, #0x18]\n" ++
+      "1000004b4: 9400000d    \tbl\t0x1000004e8\n" ++
+      "1000004b8: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "1000004bc: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004e8, "_free")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Fail closed: an unresolved stub address inside `__stubs` must NOT keep objdump's `<_malloc>` label.
+  {
+    name := "arm64/macho_unresolved_stub_fc"
+    isa := .arm64
+    spec := { symbol := "bc_unresolved_stub", pubRegs := ["x0"] }
+    disasm :=
+      "00000001000004c0 <_bc_unresolved_stub>:\n" ++
+      "1000004c0: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "1000004c4: 94000009    \tbl\t0x1000004f4 <_malloc>\n" ++
+      "1000004c8: b4000040    \tcbz\tx0, 0x1000004d0 <_bc_unresolved_stub+0x10>\n" ++
+      "1000004cc: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "1000004d0: d65f03c0    \tret\n"
+    stubs := {
+      entries := []
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- ==================== DOIT/DIT VENDOR ALIGNMENT & SHIFT COUNTS (issue #5) ====================
+  -- x86-64: public shift counts (%cl, immediate, shlx/shrx, shld) on secret values are CLEAN.
+  {
+    name := "x86_64/clean_public_shifts"
+    isa := .x86_64
+    spec := { symbol := "bc_clean_pub_shifts", secretRegs := ["rdi"], pubRegs := ["rsi", "rdx"] }
+    disasm :=
+      "0000000000003000 <bc_clean_pub_shifts>:\n" ++
+      "    3000:\t89 f1                \tmovl   %esi,%ecx\n" ++
+      "    3002:\t48 d3 e7             \tshlq   %cl,%rdi\n" ++
+      "    3005:\t48 d3 ef             \tshrq   %cl,%rdi\n" ++
+      "    3008:\t48 d3 ff             \tsarq   %cl,%rdi\n" ++
+      "    300b:\t48 d3 c7             \trolq   %cl,%rdi\n" ++
+      "    300e:\t48 d3 cf             \trorq   %cl,%rdi\n" ++
+      "    3011:\t48 0f a5 d7          \tshldq  %cl,%rdx,%rdi\n" ++
+      "    3015:\t48 c1 e7 07          \tshlq   $0x7,%rdi\n" ++
+      "    3019:\t48 d1 ef             \tshrq   %rdi\n" ++
+      "    301c:\tc4 e2 c9 f7 c7       \tshlxq  %rsi,%rdi,%rax\n" ++
+      "    3021:\tc4 e2 cb f7 c0       \tshrxq  %rsi,%rax,%rax\n" ++
+      "    3026:\tc3                   \tretq\n"
+    expectClean := true
+  },
+  -- x86-64: newly added Intel DOIT CMOV{O,NO,P,NP} + CQO + audited structural ops are CLEAN.
+  {
+    name := "x86_64/clean_doit_cmov_cqo_struct"
+    isa := .x86_64
+    spec := { symbol := "bc_clean_doit_cmov", secretRegs := ["rdi", "rsi"] }
+    disasm :=
+      "0000000000003030 <bc_clean_doit_cmov>:\n" ++
+      "    3030:\tf3 0f 1e fa          \tendbr64\n" ++
+      "    3034:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3037:\t48 99                \tcqto\n" ++
+      "    3039:\t48 01 f0             \taddq   %rsi,%rax\n" ++
+      "    303c:\t48 0f 40 c6          \tcmovoq %rsi,%rax\n" ++
+      "    3040:\t48 0f 41 c7          \tcmovnoq %rdi,%rax\n" ++
+      "    3044:\t48 0f 4a c2          \tcmovpq %rdx,%rax\n" ++
+      "    3048:\t48 0f 4b c6          \tcmovnpq %rsi,%rax\n" ++
+      "    304c:\t66 0f 1f 44 00 00    \tnopw   0x0(%rax,%rax,1)\n" ++
+      "    3052:\t0f ae e8             \tlfence\n" ++
+      "    3055:\tf8                   \tclc\n" ++
+      "    3056:\tc3                   \tretq\n"
+    expectClean := true
+  },
+  -- x86-64: secret shift count in %cl (`shl`/`shr`/`sar`/`sal`/`rol`/`ror`) MUST FAIL.
+  {
+    name := "x86_64/mut_secret_shift_cl"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shift_cl", secretRegs := ["rdi", "rsi"] }
+    disasm :=
+      "0000000000003060 <bc_mut_shift_cl>:\n" ++
+      "    3060:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3063:\t48 d3 e7             \tshlq   %cl,%rdi\n" ++
+      "    3066:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3069:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: secret shift count on a PUBLIC value MUST STILL FAIL.
+  {
+    name := "x86_64/mut_secret_shift_pub_val"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shift_pub_val", secretRegs := ["rsi"], pubRegs := ["rdi"] }
+    disasm :=
+      "0000000000003070 <bc_mut_shift_pub_val>:\n" ++
+      "    3070:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3073:\t48 d3 ef             \tshrq   %cl,%rdi\n" ++
+      "    3076:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3079:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: secret rotate count (`rolq %cl`) and 2-op implicit-%cl `shldq` MUST FAIL.
+  {
+    name := "x86_64/mut_secret_rol_and_shld"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_rol_shld", secretRegs := ["rdi", "rsi"], pubRegs := ["rdx"] }
+    disasm :=
+      "0000000000003080 <bc_mut_rol_shld>:\n" ++
+      "    3080:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3083:\t48 d3 c7             \trolq   %cl,%rdi\n" ++
+      "    3086:\t48 0f a5 d7          \tshldq  %rdx,%rdi\n" ++
+      "    308a:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    308d:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: BMI2 `shlxq`/`shrxq` with secret count register MUST FAIL.
+  {
+    name := "x86_64/mut_secret_shlx_shrx"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shlx_cnt", secretRegs := ["rsi"], pubRegs := ["rdi"] }
+    disasm :=
+      "0000000000003090 <bc_mut_shlx_cnt>:\n" ++
+      "    3090:\tc4 e2 c9 f7 c7       \tshlxq  %rsi,%rdi,%rax\n" ++
+      "    3095:\tc4 e2 cb f7 c0       \tshrxq  %rsi,%rax,%rax\n" ++
+      "    309a:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: removed non-DOIT scalar ops (`sarx`, `bextr`, `blsi`, `cdqe`) on secrets MUST FAIL `non-doit`.
+  {
+    name := "x86_64/mut_removed_non_doit_sarx"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_sarx", secretRegs := ["rdi"], pubRegs := ["rsi"] }
+    disasm :=
+      "00000000000030a0 <bc_mut_sarx>:\n" ++
+      "    30a0:\tc4 e2 ca f7 c7       \tsarxq  %rsi,%rdi,%rax\n" ++
+      "    30a5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  {
+    name := "x86_64/mut_removed_non_doit_bextr"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_bextr", secretRegs := ["rdi"], pubRegs := ["rsi"] }
+    disasm :=
+      "00000000000030b0 <bc_mut_bextr>:\n" ++
+      "    30b0:\tc4 e2 c8 f7 c7       \tbextrq %rsi,%rdi,%rax\n" ++
+      "    30b5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  {
+    name := "x86_64/mut_removed_non_doit_cdqe"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_cdqe", secretRegs := ["rdi"] }
+    disasm :=
+      "00000000000030c0 <bc_mut_cdqe>:\n" ++
+      "    30c0:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    30c3:\t48 98                \tcltq\n" ++
+      "    30c5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  -- ARM64: public shift counts (immediate + register `lsl`/`lsrv`/`asrv`/`rorv`) on secrets are CLEAN.
+  {
+    name := "arm64/clean_public_shifts"
+    isa := .arm64
+    spec := { symbol := "bc_clean_pub_shifts", secretRegs := ["x0"], pubRegs := ["x1"] }
+    disasm :=
+      "0000000100003000 <_bc_clean_pub_shifts>:\n" ++
+      "100003000: 9ac12008    \tlsl\tx8, x0, x1\n" ++
+      "100003004: 9ac12509    \tlsrv\tx9, x8, x1\n" ++
+      "100003008: 9ac1292a    \tasrv\tx10, x9, x1\n" ++
+      "10000300c: 9ac12d4b    \trorv\tx11, x10, x1\n" ++
+      "100003010: ca401d60    \teor\tx0, x11, x0, lsr #7\n" ++
+      "100003014: d65f03c0    \tret\n"
+    expectClean := true
+  },
+  -- ARM64: Arm A64 2026-09 DIT additions (`clz`/`cls`/`ctz`/`cnt`/`abs`/`smax`/`crc32x`) +
+  -- non-DIT constant materialization (`movz`/`movn`/`adrp`/literal `ldr`) overwriting a secret reg are CLEAN.
+  {
+    name := "arm64/clean_dit_2026_09_and_const"
+    isa := .arm64
+    spec := { symbol := "bc_clean_dit_2026_09", secretRegs := ["x0", "x1"] }
+    disasm :=
+      "0000000100003020 <_bc_clean_dit_2026_09>:\n" ++
+      "100003020: d503233f    \tpaciasp\n" ++
+      "100003024: d503245f    \tbti\tc\n" ++
+      "100003028: dac01008    \tclz\tx8, x0\n" ++
+      "10000302c: dac01409    \tcls\tx9, x0\n" ++
+      "100003030: dac0180a    \tctz\tx10, x0\n" ++
+      "100003034: dac01c0b    \tcnt\tx11, x0\n" ++
+      "100003038: dac0200c    \tabs\tx12, x0\n" ++
+      "10000303c: 9ac1600d    \tsmax\tx13, x0, x1\n" ++
+      "100003040: 9ac14c0e    \tcrc32x\tw14, w0, x1\n" ++
+      "100003044: d2824680    \tmovz\tx0, #0x1234\n" ++
+      "100003048: 92800001    \tmovn\tx1, #0x0\n" ++
+      "10000304c: 90000002    \tadrp\tx2, 0x100004000\n" ++
+      "100003050: 58000100    \tldr\tx0, 0x100003070 <const_pool>\n" ++
+      "100003054: ca080000    \teor\tx0, x0, x8\n" ++
+      "100003058: ca090000    \teor\tx0, x0, x9\n" ++
+      "10000305c: ca0a0000    \teor\tx0, x0, x10\n" ++
+      "100003060: ca0b0000    \teor\tx0, x0, x11\n" ++
+      "100003064: ca0c0000    \teor\tx0, x0, x12\n" ++
+      "100003068: ca0d0000    \teor\tx0, x0, x13\n" ++
+      "10000306c: ca0e0000    \teor\tx0, x0, x14\n" ++
+      "100003070: d5033fbf    \tdmb\tish\n" ++
+      "100003074: d50323bf    \tautiasp\n" ++
+      "100003078: d65f03c0    \tret\n"
+    expectClean := true
+  },
+  -- ARM64: secret shift count in `lsl`/`lsrv`/`asrv`/`rorv` (even on PUBLIC value) MUST FAIL.
+  {
+    name := "arm64/mut_secret_lsl_reg"
+    isa := .arm64
+    spec := { symbol := "bc_mut_lsl_reg", secretRegs := ["x0", "x1"] }
+    disasm :=
+      "0000000100003080 <_bc_mut_lsl_reg>:\n" ++
+      "100003080: 9ac12000    \tlsl\tx0, x0, x1\n" ++
+      "100003084: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  {
+    name := "arm64/mut_secret_lsrv_asrv_rorv"
+    isa := .arm64
+    spec := { symbol := "bc_mut_var_shifts", secretRegs := ["x1"], pubRegs := ["x0"] }
+    disasm :=
+      "0000000100003090 <_bc_mut_var_shifts>:\n" ++
+      "100003090: 9ac12408    \tlsrv\tx8, x0, x1\n" ++
+      "100003094: 9ac12809    \tasrv\tx9, x0, x1\n" ++
+      "100003098: 9ac12c0a    \trorv\tx10, x0, x1\n" ++
+      "10000309c: ca090100    \teor\tx0, x8, x9\n" ++
+      "1000030a0: ca0a0000    \teor\tx0, x0, x10\n" ++
+      "1000030a4: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
   }
 ]
 
+private def pushU16LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  (bs.push (UInt8.ofNat (v % 256))).push (UInt8.ofNat ((v / 256) % 256))
+
+private def pushU32LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  pushU16LE (pushU16LE bs (v % 65536)) (v / 65536)
+
+private def pushU64LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  pushU32LE (pushU32LE bs (v % 4294967296)) (v / 4294967296)
+
+private def pushZeros (bs : ByteArray) (n : Nat) : ByteArray :=
+  (List.replicate n (0 : UInt8)).foldl ByteArray.push bs
+
+private def pushAscii (bs : ByteArray) (s : String) : ByteArray :=
+  s.toList.foldl (fun acc c => acc.push (UInt8.ofNat c.toNat)) bs
+
+private def mkSyntheticElf (eType eMachine : Nat) : ByteArray :=
+  let b0 := ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]
+  let b1 := pushZeros b0 8
+  pushU16LE (pushU16LE b1 eType) eMachine
+
+private def mkSyntheticMachO64Header (cputype filetype ncmds sizeofcmds : Nat) : ByteArray :=
+  let b := pushU32LE ByteArray.empty 0xfeedfacf
+  let b := pushU32LE b cputype
+  let b := pushU32LE b 0
+  let b := pushU32LE b filetype
+  let b := pushU32LE b ncmds
+  let b := pushU32LE b sizeofcmds
+  let b := pushU32LE b 0
+  pushU32LE b 0
+
+/-- Minimal valid 64-bit arm64 Mach-O executable containing `LC_SEGMENT_64` with one
+    `S_SYMBOL_STUBS` section (4 entries of stride 12 at `0x1000004dc`), `LC_SYMTAB`
+    (`_abort`, `_free`, `_malloc`), and `LC_DYSYMTAB` (indices `0, 1, 2, INDIRECT_SYMBOL_LOCAL`). -/
+private def mkSyntheticMachO64WithStubs : ByteArray :=
+  -- Layout:
+  --   0..32     : mach_header_64 (ncmds=3, sizeofcmds=152+24+80=256)
+  --   32..184   : LC_SEGMENT_64 (cmdsize=152, 1 section_64 of 80 bytes)
+  --   184..208  : LC_SYMTAB     (cmdsize=24, symoff=288, nsyms=3, stroff=352, strsize=24)
+  --   208..288  : LC_DYSYMTAB   (cmdsize=80, indirectsymoff=336, nindirectsyms=4)
+  --   288..336  : 3 x nlist_64  (48 bytes)
+  --   336..352  : 4 x uint32_t indirect symbols (16 bytes)
+  --   352..376  : string table  ("\0_abort\0_free\0_malloc\0\0", 24 bytes)
+  let segCmdSize := 72 + 80
+  let symtabCmdSize := 24
+  let dysymtabCmdSize := 80
+  let sizeofcmds := segCmdSize + symtabCmdSize + dysymtabCmdSize
+  let symoff := 32 + sizeofcmds
+  let indoff := symoff + 3 * 16
+  let stroff := indoff + 4 * 4
+  let strBytes :=
+    let s := pushAscii (ByteArray.mk #[0]) "_abort"
+    let s := s.push 0
+    let s := pushAscii s "_free"
+    let s := s.push 0
+    let s := pushAscii s "_malloc"
+    let s := s.push 0
+    s.push 0
+  -- mach_header_64 (cputype=CPU_TYPE_ARM64=0x0100000c, filetype=MH_EXECUTE=2)
+  let b := mkSyntheticMachO64Header 0x0100000c 2 3 sizeofcmds
+  -- LC_SEGMENT_64 (cmd=0x19, cmdsize=152, segname[16], vmaddr..initprot=40B, nsects=1, flags=0)
+  let b := pushU32LE b 0x19
+  let b := pushU32LE b segCmdSize
+  let b := pushZeros b 56
+  let b := pushU32LE b 1
+  let b := pushU32LE b 0
+  -- section_64 (80 bytes): sectname[16], segname[16], addr, size, offset, align, reloff, nreloc, flags, r1, r2, r3
+  let b := pushZeros b 32
+  let b := pushU64LE b 0x1000004dc   -- addr
+  let b := pushU64LE b 48            -- size (4 stubs * 12 bytes)
+  let b := pushU32LE b 0             -- offset
+  let b := pushU32LE b 2             -- align
+  let b := pushU32LE b 0             -- reloff
+  let b := pushU32LE b 0             -- nreloc
+  let b := pushU32LE b 0x80000408    -- flags (S_SYMBOL_STUBS = 0x8)
+  let b := pushU32LE b 0             -- reserved1 (indirectStart)
+  let b := pushU32LE b 12            -- reserved2 (stride)
+  let b := pushU32LE b 0             -- reserved3
+  -- LC_SYMTAB (cmd=0x2, cmdsize=24)
+  let b := pushU32LE b 0x02
+  let b := pushU32LE b symtabCmdSize
+  let b := pushU32LE b symoff
+  let b := pushU32LE b 3
+  let b := pushU32LE b stroff
+  let b := pushU32LE b strBytes.size
+  -- LC_DYSYMTAB (cmd=0xb, cmdsize=80; indirectsymoff at +56, nindirectsyms at +60)
+  let b := pushU32LE b 0x0b
+  let b := pushU32LE b dysymtabCmdSize
+  let b := pushZeros b 48
+  let b := pushU32LE b indoff
+  let b := pushU32LE b 4
+  let b := pushZeros b 16
+  -- 3 x nlist_64: n_strx=1 ("_abort"), 8 ("_free"), 14 ("_malloc")
+  let b := pushZeros (pushU32LE b 1) 12
+  let b := pushZeros (pushU32LE b 8) 12
+  let b := pushZeros (pushU32LE b 14) 12
+  -- 4 x indirect sym indices: 0, 1, 2, INDIRECT_SYMBOL_LOCAL (0x80000000)
+  let b := pushU32LE b 0
+  let b := pushU32LE b 1
+  let b := pushU32LE b 2
+  let b := pushU32LE b 0x80000000
+  b ++ strBytes
+
+private def runBinaryInspectorSelfTests : IO (Nat × Nat) := do
+  let mut passed : Nat := 0
+  let mut failed : Nat := 0
+  let checkExpectErr (name : String) (bs : ByteArray) (substr : String) : IO Bool := do
+    match inspectBinary bs with
+    | .error e =>
+      if (e.splitOn substr).length > 1 then
+        IO.println s!"  [PASS] {padRight name 34} REFUSED — {e}"
+        return true
+      else
+        IO.println s!"  [FAIL] {padRight name 34} unexpected error `{e}` (expected `{substr}`)"
+        return false
+    | .ok info =>
+      IO.println s!"  [FAIL] {padRight name 34} unexpectedly accepted ({repr info})"
+      return false
+  let cases : List (String × ByteArray × String) := [
+    ("binary/refuse_macho64_object", mkSyntheticMachO64Header 0x0100000c 1 0 0, "MH_OBJECT"),
+    ("binary/refuse_macho32_object", pushZeros (pushU32LE (pushZeros (pushU32LE ByteArray.empty 0xfeedface) 8) 1) 12, "MH_OBJECT"),
+    ("binary/refuse_macho_universal", pushZeros (ByteArray.mk #[0xca, 0xfe, 0xba, 0xbe]) 16, "universal"),
+    ("binary/refuse_elf_relocatable", mkSyntheticElf 1 62, "ET_REL"),
+    ("binary/refuse_ar_archive", pushAscii ByteArray.empty "!<arch>\n", "archive")
+  ]
+  for (name, bs, sub) in cases do
+    if ← checkExpectErr name bs sub then passed := passed + 1 else failed := failed + 1
+  -- Accepted ELF ET_EXEC
+  match inspectBinary (mkSyntheticElf 2 62) with
+  | .ok info =>
+    if info.format == .elf && info.isa? == some .x86_64 then
+      IO.println s!"  [PASS] {padRight "binary/accept_elf_exec" 34} ACCEPTED (elf, x86_64)"
+      passed := passed + 1
+    else
+      IO.println s!"  [FAIL] {padRight "binary/accept_elf_exec" 34} unexpected info {repr info}"
+      failed := failed + 1
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "binary/accept_elf_exec" 34} rejected: {e}"
+    failed := failed + 1
+  -- Accepted 64-bit Mach-O MH_EXECUTE with stub resolution
+  match inspectBinary mkSyntheticMachO64WithStubs with
+  | .ok info =>
+    let ok :=
+      info.format == .machO64 &&
+      info.isa? == some .arm64 &&
+      info.stubs.lookup? 0x1000004dc == some "_abort" &&
+      info.stubs.lookup? 0x1000004e8 == some "_free" &&
+      info.stubs.lookup? 0x1000004f4 == some "_malloc" &&
+      info.stubs.lookup? 0x100000500 == none &&
+      info.stubs.inStubSection 0x100000500 &&
+      !info.stubs.inStubSection 0x10000050c
+    if ok then
+      IO.println s!"  [PASS] {padRight "binary/macho64_stub_table" 34} RESOLVED 3 stubs + 1 local unresolved"
+      passed := passed + 1
+    else
+      IO.println s!"  [FAIL] {padRight "binary/macho64_stub_table" 34} unexpected stubs {repr info}"
+      failed := failed + 1
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "binary/macho64_stub_table" 34} error: {e}"
+    failed := failed + 1
+  return (passed, failed)
+
+private def readRepoDataFile (relPath : String) : IO (Except String String) := do
+  if ← System.FilePath.pathExists relPath then
+    return .ok (← IO.FS.readFile relPath)
+  -- Fallback: resolve relative to `.lake/build/bin/lean-bincheck` (4 parents up -> repo root)
+  try
+    let appPath ← IO.appPath
+    let mut cur := appPath
+    for _ in [0:5] do
+      match cur.parent with
+      | some p =>
+        let cand := p / relPath
+        if ← cand.pathExists then
+          return .ok (← IO.FS.readFile cand)
+        cur := p
+      | none => pure ()
+    return .error s!"saved vendor list `{relPath}` not found (checked cwd and ancestors of `{appPath}`)"
+  catch e =>
+    return .error s!"failed to locate `{relPath}`: {e}"
+
+private def runVendorListSelfTests : IO (Nat × Nat) := do
+  let mut passed : Nat := 0
+  let mut failed : Nat := 0
+  match ← readRepoDataFile "data/intel-doit-2026-02-23.txt" with
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "vendor/intel_doit_2026_02_23" 34} {e}"
+    failed := failed + 1
+  | .ok txt =>
+    match verifyIntelVendorList txt with
+    | .ok (tot, cov, strEx, simdEx) =>
+      IO.println s!"  [PASS] {padRight "vendor/intel_doit_2026_02_23" 34} SYNCED ({tot} = {cov} scalar + {strEx} string + {simdEx} simd)"
+      passed := passed + 1
+    | .error e =>
+      IO.println s!"  [FAIL] {padRight "vendor/intel_doit_2026_02_23" 34} DRIFT — {e}"
+      failed := failed + 1
+  match ← readRepoDataFile "data/arm-a64-dit-2026-09.txt" with
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "vendor/arm_a64_dit_2026_09" 34} {e}"
+    failed := failed + 1
+  | .ok txt =>
+    match verifyArmVendorList txt with
+    | .ok (tot, cov, atomEx, vecEx) =>
+      IO.println s!"  [PASS] {padRight "vendor/arm_a64_dit_2026_09" 34} SYNCED ({tot} = {cov} scalar + {atomEx} atomic + {vecEx} vector)"
+      passed := passed + 1
+    | .error e =>
+      IO.println s!"  [FAIL] {padRight "vendor/arm_a64_dit_2026_09" 34} DRIFT — {e}"
+      failed := failed + 1
+  return (passed, failed)
+
 private def runSelfTest : IO UInt32 := do
-  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + residue + manifest round-trip)"
+  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + vendor lists + shifts + residue + Mach-O)"
   IO.println "--------------------------------------------------------------------------------"
   let mut passed : Nat := 0
   let mut failed : Nat := 0
@@ -787,7 +1349,7 @@ private def runSelfTest : IO UInt32 := do
         symbol := "bc_wipe_explicit",
         secretRegs := ["arg0"],
         pubRegs := ["arg1"],
-        objShapes := [{ reg := "arg0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+        objShapes := [{ reg := "arg0" }],
         expectWipeBytes := 32,
         tier := .fast,
         expectClean := true
@@ -805,10 +1367,29 @@ private def runSelfTest : IO UInt32 := do
   | .error e =>
     IO.println s!"  [FAIL] {padRight "manifest/json_roundtrip" 34} parse error: {e}"
     failed := failed + 1
+  let legacyObjShapeJson :=
+    "{\"isa\":\"arm64\",\"symbols\":[{\"symbol\":\"f\",\"objShapes\":[{\"reg\":\"arg0\",\"sizeBytes\":32,\"secretOffsets\":[0]}]}]}"
+  match parseManifest legacyObjShapeJson with
+  | .error _ =>
+    IO.println s!"  [PASS] {padRight "manifest/reject_unused_objshape" 34} FAIL (rejected)"
+    passed := passed + 1
+  | .ok _ =>
+    IO.println s!"  [FAIL] {padRight "manifest/reject_unused_objshape" 34} accepted unused sizeBytes/secretOffsets"
+    failed := failed + 1
 
-  -- 2. Static ISA positive & negative controls
+  -- 2. Saved vendor DOIT/DIT allowlist sync verification
+  let (vp, vf) ← runVendorListSelfTests
+  passed := passed + vp
+  failed := failed + vf
+
+  -- 3. Binary container validation & Mach-O symbol-stub table parsing
+  let (bp, bf) ← runBinaryInspectorSelfTests
+  passed := passed + bp
+  failed := failed + bf
+
+  -- 4. Static ISA positive & negative controls (including Mach-O stub resolution)
   for tc in selfTestCases do
-    let fns := parseObjdump tc.isa tc.disasm
+    let fns := (parseObjdump tc.isa tc.disasm).map (resolveFnStubs tc.stubs)
     match findSymbolFn fns tc.spec.symbol with
     | none =>
       IO.println s!"  [FAIL] {padRight tc.name 34} symbol `{tc.spec.symbol}` not parsed"
@@ -887,19 +1468,30 @@ private def runAudit (args : List String) : IO UInt32 := do
     | IO.eprintln "error: missing required --binary <path>"
       return 1
   let manifestText ← IO.FS.readFile manifestPath
+  let binaryBytes ←
+    try
+      IO.FS.readBinFile binaryPath
+    catch e =>
+      IO.eprintln s!"error: failed to read binary '{binaryPath}': {e}"
+      return 1
+  let binInfo ← match inspectBinary binaryBytes with
+    | .ok info => pure info
+    | .error e =>
+      IO.eprintln s!"error: {binaryPath}: {e}"
+      return 1
   let disasmText ← match ← runObjdump binaryPath with
     | .ok txt  => pure txt
     | .error e =>
       IO.eprintln s!"error: {e}"
       return 1
-  let detectedIsa := detectIsaFromObjdump disasmText
+  let detectedIsa := binInfo.isa?.orElse (fun _ => detectIsaFromObjdump disasmText)
   let manifest ← match parseManifest manifestText (detectedIsa.getD .arm64) with
     | .ok m    => pure m
     | .error e =>
       IO.eprintln s!"error: failed to parse manifest '{manifestPath}': {e}"
       return 1
   let isa := opts.isaOverride.getD (detectedIsa.getD manifest.isa)
-  let fns := parseObjdump isa disasmText
+  let fns := (parseObjdump isa disasmText).map (resolveFnStubs binInfo.stubs)
 
   IO.println s!"lean-bincheck audit | isa={isa} | binary={binaryPath} | manifest={manifestPath}"
   IO.println "------------------------------------------------------------------------------------------------------------"
@@ -917,7 +1509,7 @@ private def runAudit (args : List String) : IO UInt32 := do
       | some fn => auditFn isa spec fn
       | none => {
           symbol := spec.symbol, isa, tier := spec.tier, instrCount := 0,
-          secretBranches := 0, secretAddrs := 0, nonDoitOps := [],
+          secretBranches := 0, secretAddrs := 0, secretShiftCounts := 0, nonDoitOps := [],
           secretSpillStores := 0, liveSecretSlotsAtCall := 0, unwipedSecretSlotsAtRet := 0,
           zeroStoresBeforeFree := 0, expectWipeBytes := spec.expectWipeBytes,
           assertCalls := [], outlinedCalls := [],

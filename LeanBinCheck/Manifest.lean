@@ -113,11 +113,9 @@ def Tier.ofString? (s : String) : Option Tier :=
   | "equivalence" => some .equivalence
   | _             => none
 
-/-- Shape of a pointer-passed secret object/buffer argument. -/
+/-- Pointer-passed secret object/buffer argument. Every byte reachable through `reg` is treated as secret. -/
 structure ObjShape where
-  reg           : String
-  sizeBytes     : Nat
-  secretOffsets : List Nat := []
+  reg : String
   deriving Repr, BEq, DecidableEq, Inhabited
 
 /-- Per-symbol audit contract in `.secret.json`. -/
@@ -295,9 +293,7 @@ def parseJson (s : String) : Except String JsonVal := do
 
 def ObjShape.toJson (o : ObjShape) : JsonVal :=
   .jObj [
-    ("reg", .jStr o.reg),
-    ("sizeBytes", .jInt (Int.ofNat o.sizeBytes)),
-    ("secretOffsets", .jArr (o.secretOffsets.map (fun n => .jInt (Int.ofNat n))))
+    ("reg", .jStr o.reg)
   ]
 
 def SymbolSpec.toJson (s : SymbolSpec) : JsonVal :=
@@ -343,22 +339,15 @@ private def asStringList : JsonVal → Except String (List String)
   | .jArr xs => xs.mapM asString
   | _        => .error "expected JSON array of strings"
 
-private def asNatList : JsonVal → Except String (List Nat)
-  | .jArr xs => xs.mapM asNat
-  | _        => .error "expected JSON array of integers"
-
 def ObjShape.fromJson : JsonVal → Except String ObjShape
   | .jObj fs => do
+    for (k, _) in fs do
+      if k != "reg" then
+        throw s!"unsupported objShape field '{k}' (only 'reg' is used by the analyzer)"
     let reg ← match lookupField fs "reg" with
       | some v => asString v
       | none   => .error "objShape missing 'reg'"
-    let sizeBytes ← match lookupField fs "sizeBytes" with
-      | some v => asNat v
-      | none   => .error "objShape missing 'sizeBytes'"
-    let secretOffsets ← match lookupField fs "secretOffsets" with
-      | some v => asNatList v
-      | none   => .ok []
-    .ok { reg, sizeBytes, secretOffsets }
+    .ok { reg }
   | _ => .error "expected JSON object for objShape"
 
 def SymbolSpec.fromJson : JsonVal → Except String SymbolSpec
