@@ -1,6 +1,7 @@
 import Lean
 import LeanBinCheck.Manifest
 import LeanBinCheck.Doit
+import LeanBinCheck.Binary
 import LeanBinCheck.Audit
 
 /-!
@@ -8,7 +9,7 @@ import LeanBinCheck.Audit
 
 This gate says nothing about whether the analyzer is sound (it has no soundness
 theorem; see `Audit.lean`, Section 4). It only mechanically verifies at compile time that every declaration in the pure core modules
-(`LeanBinCheck.Manifest`, `LeanBinCheck.Doit`, `LeanBinCheck.Audit`):
+(`LeanBinCheck.Manifest`, `LeanBinCheck.Doit`, `LeanBinCheck.Binary`, `LeanBinCheck.Audit`):
 - depends ONLY on standard Lean foundational axioms (`propext`, `Quot.sound`, `Classical.choice`),
   rejecting `sorryAx`, `Lean.ofReduceBool`, `Lean.trustCompiler`, and any custom axioms;
 - contains ZERO `unsafe` definitions (which also rejects `partial`);

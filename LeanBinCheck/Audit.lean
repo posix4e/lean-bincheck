@@ -1,5 +1,6 @@
 import LeanBinCheck.Manifest
 import LeanBinCheck.Doit
+import LeanBinCheck.Binary
 
 /-!
 # Multi-ISA Disassembly-Text Parser and Static Taint/Residue Linter
@@ -27,6 +28,7 @@ namespace LeanBinCheck.Audit
 
 open LeanBinCheck.Manifest
 open LeanBinCheck.Doit
+open LeanBinCheck.Binary
 
 /-! ## Section 1: Multi-ISA Instruction IR -/
 
@@ -273,7 +275,7 @@ private def parseArm64Mem (tok : String) : Option Operand :=
       some (.mem bn idxOpt 0 scale)
     | [] => none
 
-private def parseArm64Operand (tok : String) : Operand :=
+private def parseArm64Operand (isCtrlFlow : Bool) (tok : String) : Operand :=
   let t := trimStr tok
   if strStartsWith t "#" then
     .imm ((parseIntLit? (t.drop 1).toString).getD 0)
@@ -287,9 +289,14 @@ private def parseArm64Operand (tok : String) : Operand :=
       let addrStr := match t.splitOn " " with | h :: _ => h | [] => ""
       .label lbl (parseHexNat? addrStr)
     | none =>
-      match parseIntLit? t with
-      | some n => .imm n
-      | none   => .label t none
+      if isCtrlFlow then
+        match parseHexNat? t with
+        | some a => .label t (some a)
+        | none   => .label t none
+      else
+        match parseIntLit? t with
+        | some n => .imm n
+        | none   => .label t none
 
 private def isHexByteToken (s : String) : Bool :=
   let cs := s.toList
@@ -499,7 +506,8 @@ def classifyLine (isa : Isa) (line : String) : LineParse :=
                          width := w, wrWidth := ww, dstNarrow := narrow }
               | .arm64 =>
                 let w := arm64InstrWidth mnem rawOps
-                .instr { addr, mnemonic := mnem, operands := rawOps.map parseArm64Operand, raw := trimmed,
+                let isCtrlFlow := isBranchOp .arm64 mnem || isCallOp .arm64 mnem
+                .instr { addr, mnemonic := mnem, operands := rawOps.map (parseArm64Operand isCtrlFlow), raw := trimmed,
                          width := w, wrWidth := w }
     | [] => .bad
 
@@ -540,6 +548,26 @@ def parseObjdump (isa : Isa) (text : String) : List FnIR :=
             | .skip      => go rest (some nm) curIns curBad acc
             | .bad       => go rest (some nm) curIns (trimStr ln :: curBad) acc
   go lines none [] [] []
+
+/-- Replace branch/call target labels that point into Mach-O symbol stubs with
+    their symbol-table names (or `"<unresolved-stub>"` when a stub address cannot
+    be resolved), discarding `objdump`'s broken `<_sym+0x...>` annotations. -/
+def resolveFnStubs (stubs : MachOStubTable) (fn : FnIR) : FnIR :=
+  if stubs.entries.isEmpty && stubs.ranges.isEmpty then fn
+  else
+    let rewriteOp : Operand → Operand
+      | .label oldName (some addr) =>
+        match stubs.lookup? addr with
+        | some sym => .label sym (some addr)
+        | none =>
+          if stubs.inStubSection addr then .label "<unresolved-stub>" (some addr)
+          else .label oldName (some addr)
+      | other => other
+    let rewriteInstr (ins : Instr) : Instr :=
+      if isBranchOp fn.isa ins.mnemonic || isCallOp fn.isa ins.mnemonic then
+        { ins with operands := ins.operands.map rewriteOp }
+      else ins
+    { fn with instrs := fn.instrs.map rewriteInstr }
 
 /-- Look up a manifest symbol name inside parsed `FnIR`s (matching Mach-O `_sym` or ELF `sym`). -/
 def findSymbolFn (fns : List FnIR) (sym : String) : Option FnIR :=

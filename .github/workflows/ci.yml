@@ -23,11 +23,11 @@ jobs:
         run: |
           lake build
 
-      - name: Run built-in x86-64 + ARM64 static self-test
+      - name: Run built-in x86-64 + ARM64 + binary/Mach-O self-test
         run: |
           ./.lake/build/bin/lean-bincheck self-test
 
-      - name: Audit -O3 ELF corpus binary (corpus.c + hand-written cx.s counterexamples)
+      - name: Audit -O3 ELF corpus, non-tail stubs, and refuse unlinked .o
         run: |
           mkdir -p oracles/build
           clang -O3 oracles/corpus.c oracles/cx.s -o oracles/build/corpus
@@ -39,6 +39,21 @@ jobs:
             --manifest oracles/cx.secret.json \
             --binary oracles/build/corpus \
             --isa x86_64
+          clang -O3 oracles/stubs.c -o oracles/build/stubs
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/stubs.secret.json \
+            --binary oracles/build/stubs \
+            --isa x86_64
+          clang -O3 -DCORPUS_NO_MAIN -c oracles/corpus.c -o oracles/build/corpus.o
+          if ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/corpus.secret.json \
+            --binary oracles/build/corpus.o \
+            --isa x86_64 2>oracles/build/obj_refusal.err; then
+            echo "ERROR: unlinked ELF .o was not refused"
+            exit 1
+          fi
+          cat oracles/build/obj_refusal.err
+          grep -q "ET_REL" oracles/build/obj_refusal.err
 
       - name: Run Oracle 1 (Stack & Heap Sentinel Canary Probe)
         run: |
@@ -47,3 +62,55 @@ jobs:
       - name: Run Oracle 3 (Valgrind ctgrind Differential Oracle)
         run: |
           python3 oracles/run_valgrind_oracle.py --require-valgrind
+
+  verify-arm64-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build LeanBinCheck (including #assert_all_axioms gate) and CLI
+        run: |
+          lake build
+
+      - name: Run built-in x86-64 + ARM64 + binary/Mach-O self-test
+        run: |
+          ./.lake/build/bin/lean-bincheck self-test
+
+      - name: Audit -O3 arm64 Mach-O corpus, dylib, non-tail stubs, and refuse unlinked .o
+        run: |
+          mkdir -p oracles/build
+          clang -O3 oracles/corpus.c -o oracles/build/corpus
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/corpus.secret.json \
+            --binary oracles/build/corpus \
+            --isa arm64
+          clang -O3 -dynamiclib -DCORPUS_NO_MAIN oracles/corpus.c -o oracles/build/libcorpus.dylib
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/corpus.secret.json \
+            --binary oracles/build/libcorpus.dylib \
+            --isa arm64
+          clang -O3 oracles/stubs.c -o oracles/build/stubs
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/stubs.secret.json \
+            --binary oracles/build/stubs \
+            --isa arm64
+          clang -O3 -DCORPUS_NO_MAIN -c oracles/corpus.c -o oracles/build/corpus.o
+          if ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/corpus.secret.json \
+            --binary oracles/build/corpus.o \
+            --isa arm64 2>oracles/build/obj_refusal.err; then
+            echo "ERROR: unlinked Mach-O .o was not refused"
+            exit 1
+          fi
+          cat oracles/build/obj_refusal.err
+          grep -q "MH_OBJECT" oracles/build/obj_refusal.err
+
+      - name: Run Oracle 1 (Stack & Heap Sentinel Canary Probe)
+        run: |
+          python3 oracles/run_sentinel_oracle.py

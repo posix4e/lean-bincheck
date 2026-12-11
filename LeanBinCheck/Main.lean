@@ -1,5 +1,6 @@
 import LeanBinCheck.Manifest
 import LeanBinCheck.Doit
+import LeanBinCheck.Binary
 import LeanBinCheck.Audit
 
 /-!
@@ -12,6 +13,7 @@ Commands:
 
 open LeanBinCheck.Manifest
 open LeanBinCheck.Doit
+open LeanBinCheck.Binary
 open LeanBinCheck.Audit
 
 private def padRight (s : String) (w : Nat) : String :=
@@ -92,6 +94,7 @@ private structure SelfTestCase where
   isa           : Isa
   spec          : SymbolSpec
   disasm        : String
+  stubs         : MachOStubTable := {}
   expectClean   : Bool
   expectedKinds : List String := []
 
@@ -771,11 +774,312 @@ private def selfTestCases : List SelfTestCase := [
       "10000204c: d65f03c0    \tret\n"
     expectClean := false
     expectedKinds := ["secret-branch"]
+  },
+  -- ==================== ARM64 MACH-O STUB RESOLUTION (issue #4) ====================
+  -- Non-tail `bl` to `_free` mis-labelled `<_malloc+0x...>` by objdump, resolved via stub table.
+  {
+    name := "arm64/macho_nontail_bl_free"
+    isa := .arm64
+    spec := {
+      symbol := "bc_wipe_nontail_free",
+      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "0000000100000410 <_bc_wipe_nontail_free>:\n" ++
+      "100000410: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000414: 910003fd    \tmov\tx29, sp\n" ++
+      "100000418: f900001f    \tstr\txzr, [x0]\n" ++
+      "10000041c: f900041f    \tstr\txzr, [x0, #0x8]\n" ++
+      "100000420: f900081f    \tstr\txzr, [x0, #0x10]\n" ++
+      "100000424: f9000c1f    \tstr\txzr, [x0, #0x18]\n" ++
+      "100000428: 94000030    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "10000042c: 52800020    \tmov\tw0, #0x1\n" ++
+      "100000430: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "100000434: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Non-tail `bl` to `_free` BEFORE wipe (use-after-free): must catch `missing-wipe` at `bl`.
+  {
+    name := "arm64/macho_uaf_wipe_after_free"
+    isa := .arm64
+    spec := {
+      symbol := "bc_uaf_wipe_after_free",
+      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "0000000100000438 <_bc_uaf_wipe_after_free>:\n" ++
+      "100000438: a9be4ff4    \tstp\tx20, x19, [sp, #-0x20]!\n" ++
+      "10000043c: a9017bfd    \tstp\tx29, x30, [sp, #0x10]\n" ++
+      "100000440: 910043fd    \tadd\tx29, sp, #0x10\n" ++
+      "100000444: aa0003f3    \tmov\tx19, x0\n" ++
+      "100000448: 94000028    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "10000044c: f900027f    \tstr\txzr, [x19]\n" ++
+      "100000450: f900067f    \tstr\txzr, [x19, #0x8]\n" ++
+      "100000454: f9000a7f    \tstr\txzr, [x19, #0x10]\n" ++
+      "100000458: f9000e7f    \tstr\txzr, [x19, #0x18]\n" ++
+      "10000045c: 52800020    \tmov\tw0, #0x1\n" ++
+      "100000460: a9417bfd    \tldp\tx29, x30, [sp, #0x10]\n" ++
+      "100000464: a8c24ff4    \tldp\tx20, x19, [sp], #0x20\n" ++
+      "100000468: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["missing-wipe"]
+  },
+  -- Non-tail `bl` to `_malloc` mis-labelled `<_malloc+0x...>` resolves to `_malloc` (public return).
+  {
+    name := "arm64/macho_nontail_bl_malloc"
+    isa := .arm64
+    spec := { symbol := "bc_alloc_null_check", pubRegs := ["x0"] }
+    disasm :=
+      "0000000100000470 <_bc_alloc_null_check>:\n" ++
+      "100000470: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000474: 910003fd    \tmov\tx29, sp\n" ++
+      "100000478: 9400001f    \tbl\t0x1000004f4 <_malloc+0x1000004f4>\n" ++
+      "10000047c: b4000040    \tcbz\tx0, 0x100000484 <_bc_alloc_null_check+0x14>\n" ++
+      "100000480: 9400001a    \tbl\t0x1000004e8 <_malloc+0x1000004e8>\n" ++
+      "100000484: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "100000488: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Non-tail `bl` to `_abort` mis-labelled `<_malloc+0x...>` resolves to `_abort` (`assert-call`).
+  {
+    name := "arm64/macho_nontail_bl_abort"
+    isa := .arm64
+    spec := { symbol := "bc_call_abort_stub", pubRegs := ["x0"] }
+    disasm :=
+      "0000000100000490 <_bc_call_abort_stub>:\n" ++
+      "100000490: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100000494: 910003fd    \tmov\tx29, sp\n" ++
+      "100000498: 94000011    \tbl\t0x1000004dc <_malloc+0x1000004dc>\n"
+    stubs := {
+      entries := [(0x1000004dc, "_abort"), (0x1000004e8, "_free"), (0x1000004f4, "_malloc")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["assert-call"]
+  },
+  -- Unlabelled bare-address `bl 0x1000004e8` resolves via stub table.
+  {
+    name := "arm64/macho_bare_addr_stub"
+    isa := .arm64
+    spec := {
+      symbol := "bc_wipe_bare_stub",
+      objShapes := [{ reg := "x0", sizeBytes := 32, secretOffsets := [0, 8, 16, 24] }],
+      expectWipeBytes := 32
+    }
+    disasm :=
+      "00000001000004a0 <_bc_wipe_bare_stub>:\n" ++
+      "1000004a0: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "1000004a4: f900001f    \tstr\txzr, [x0]\n" ++
+      "1000004a8: f900041f    \tstr\txzr, [x0, #0x8]\n" ++
+      "1000004ac: f900081f    \tstr\txzr, [x0, #0x10]\n" ++
+      "1000004b0: f9000c1f    \tstr\txzr, [x0, #0x18]\n" ++
+      "1000004b4: 9400000d    \tbl\t0x1000004e8\n" ++
+      "1000004b8: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "1000004bc: d65f03c0    \tret\n"
+    stubs := {
+      entries := [(0x1000004e8, "_free")]
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := true
+  },
+  -- Fail closed: an unresolved stub address inside `__stubs` must NOT keep objdump's `<_malloc>` label.
+  {
+    name := "arm64/macho_unresolved_stub_fc"
+    isa := .arm64
+    spec := { symbol := "bc_unresolved_stub", pubRegs := ["x0"] }
+    disasm :=
+      "00000001000004c0 <_bc_unresolved_stub>:\n" ++
+      "1000004c0: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "1000004c4: 94000009    \tbl\t0x1000004f4 <_malloc>\n" ++
+      "1000004c8: b4000040    \tcbz\tx0, 0x1000004d0 <_bc_unresolved_stub+0x10>\n" ++
+      "1000004cc: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "1000004d0: d65f03c0    \tret\n"
+    stubs := {
+      entries := []
+      ranges  := [(0x1000004dc, 0x100000500)]
+    }
+    expectClean := false
+    expectedKinds := ["secret-branch"]
   }
 ]
 
+private def pushU16LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  (bs.push (UInt8.ofNat (v % 256))).push (UInt8.ofNat ((v / 256) % 256))
+
+private def pushU32LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  pushU16LE (pushU16LE bs (v % 65536)) (v / 65536)
+
+private def pushU64LE (bs : ByteArray) (v : Nat) : ByteArray :=
+  pushU32LE (pushU32LE bs (v % 4294967296)) (v / 4294967296)
+
+private def pushZeros (bs : ByteArray) (n : Nat) : ByteArray :=
+  (List.replicate n (0 : UInt8)).foldl ByteArray.push bs
+
+private def pushAscii (bs : ByteArray) (s : String) : ByteArray :=
+  s.toList.foldl (fun acc c => acc.push (UInt8.ofNat c.toNat)) bs
+
+private def mkSyntheticElf (eType eMachine : Nat) : ByteArray :=
+  let b0 := ByteArray.mk #[0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]
+  let b1 := pushZeros b0 8
+  pushU16LE (pushU16LE b1 eType) eMachine
+
+private def mkSyntheticMachO64Header (cputype filetype ncmds sizeofcmds : Nat) : ByteArray :=
+  let b := pushU32LE ByteArray.empty 0xfeedfacf
+  let b := pushU32LE b cputype
+  let b := pushU32LE b 0
+  let b := pushU32LE b filetype
+  let b := pushU32LE b ncmds
+  let b := pushU32LE b sizeofcmds
+  let b := pushU32LE b 0
+  pushU32LE b 0
+
+/-- Minimal valid 64-bit arm64 Mach-O executable containing `LC_SEGMENT_64` with one
+    `S_SYMBOL_STUBS` section (4 entries of stride 12 at `0x1000004dc`), `LC_SYMTAB`
+    (`_abort`, `_free`, `_malloc`), and `LC_DYSYMTAB` (indices `0, 1, 2, INDIRECT_SYMBOL_LOCAL`). -/
+private def mkSyntheticMachO64WithStubs : ByteArray :=
+  -- Layout:
+  --   0..32     : mach_header_64 (ncmds=3, sizeofcmds=152+24+80=256)
+  --   32..184   : LC_SEGMENT_64 (cmdsize=152, 1 section_64 of 80 bytes)
+  --   184..208  : LC_SYMTAB     (cmdsize=24, symoff=288, nsyms=3, stroff=352, strsize=24)
+  --   208..288  : LC_DYSYMTAB   (cmdsize=80, indirectsymoff=336, nindirectsyms=4)
+  --   288..336  : 3 x nlist_64  (48 bytes)
+  --   336..352  : 4 x uint32_t indirect symbols (16 bytes)
+  --   352..376  : string table  ("\0_abort\0_free\0_malloc\0\0", 24 bytes)
+  let segCmdSize := 72 + 80
+  let symtabCmdSize := 24
+  let dysymtabCmdSize := 80
+  let sizeofcmds := segCmdSize + symtabCmdSize + dysymtabCmdSize
+  let symoff := 32 + sizeofcmds
+  let indoff := symoff + 3 * 16
+  let stroff := indoff + 4 * 4
+  let strBytes :=
+    let s := pushAscii (ByteArray.mk #[0]) "_abort"
+    let s := s.push 0
+    let s := pushAscii s "_free"
+    let s := s.push 0
+    let s := pushAscii s "_malloc"
+    let s := s.push 0
+    s.push 0
+  -- mach_header_64 (cputype=CPU_TYPE_ARM64=0x0100000c, filetype=MH_EXECUTE=2)
+  let b := mkSyntheticMachO64Header 0x0100000c 2 3 sizeofcmds
+  -- LC_SEGMENT_64 (cmd=0x19, cmdsize=152, segname[16], vmaddr..initprot=40B, nsects=1, flags=0)
+  let b := pushU32LE b 0x19
+  let b := pushU32LE b segCmdSize
+  let b := pushZeros b 56
+  let b := pushU32LE b 1
+  let b := pushU32LE b 0
+  -- section_64 (80 bytes): sectname[16], segname[16], addr, size, offset, align, reloff, nreloc, flags, r1, r2, r3
+  let b := pushZeros b 32
+  let b := pushU64LE b 0x1000004dc   -- addr
+  let b := pushU64LE b 48            -- size (4 stubs * 12 bytes)
+  let b := pushU32LE b 0             -- offset
+  let b := pushU32LE b 2             -- align
+  let b := pushU32LE b 0             -- reloff
+  let b := pushU32LE b 0             -- nreloc
+  let b := pushU32LE b 0x80000408    -- flags (S_SYMBOL_STUBS = 0x8)
+  let b := pushU32LE b 0             -- reserved1 (indirectStart)
+  let b := pushU32LE b 12            -- reserved2 (stride)
+  let b := pushU32LE b 0             -- reserved3
+  -- LC_SYMTAB (cmd=0x2, cmdsize=24)
+  let b := pushU32LE b 0x02
+  let b := pushU32LE b symtabCmdSize
+  let b := pushU32LE b symoff
+  let b := pushU32LE b 3
+  let b := pushU32LE b stroff
+  let b := pushU32LE b strBytes.size
+  -- LC_DYSYMTAB (cmd=0xb, cmdsize=80; indirectsymoff at +56, nindirectsyms at +60)
+  let b := pushU32LE b 0x0b
+  let b := pushU32LE b dysymtabCmdSize
+  let b := pushZeros b 48
+  let b := pushU32LE b indoff
+  let b := pushU32LE b 4
+  let b := pushZeros b 16
+  -- 3 x nlist_64: n_strx=1 ("_abort"), 8 ("_free"), 14 ("_malloc")
+  let b := pushZeros (pushU32LE b 1) 12
+  let b := pushZeros (pushU32LE b 8) 12
+  let b := pushZeros (pushU32LE b 14) 12
+  -- 4 x indirect sym indices: 0, 1, 2, INDIRECT_SYMBOL_LOCAL (0x80000000)
+  let b := pushU32LE b 0
+  let b := pushU32LE b 1
+  let b := pushU32LE b 2
+  let b := pushU32LE b 0x80000000
+  b ++ strBytes
+
+private def runBinaryInspectorSelfTests : IO (Nat × Nat) := do
+  let mut passed : Nat := 0
+  let mut failed : Nat := 0
+  let checkExpectErr (name : String) (bs : ByteArray) (substr : String) : IO Bool := do
+    match inspectBinary bs with
+    | .error e =>
+      if (e.splitOn substr).length > 1 then
+        IO.println s!"  [PASS] {padRight name 34} REFUSED — {e}"
+        return true
+      else
+        IO.println s!"  [FAIL] {padRight name 34} unexpected error `{e}` (expected `{substr}`)"
+        return false
+    | .ok info =>
+      IO.println s!"  [FAIL] {padRight name 34} unexpectedly accepted ({repr info})"
+      return false
+  let cases : List (String × ByteArray × String) := [
+    ("binary/refuse_macho64_object", mkSyntheticMachO64Header 0x0100000c 1 0 0, "MH_OBJECT"),
+    ("binary/refuse_macho32_object", pushZeros (pushU32LE (pushZeros (pushU32LE ByteArray.empty 0xfeedface) 8) 1) 12, "MH_OBJECT"),
+    ("binary/refuse_macho_universal", pushZeros (ByteArray.mk #[0xca, 0xfe, 0xba, 0xbe]) 16, "universal"),
+    ("binary/refuse_elf_relocatable", mkSyntheticElf 1 62, "ET_REL"),
+    ("binary/refuse_ar_archive", pushAscii ByteArray.empty "!<arch>\n", "archive")
+  ]
+  for (name, bs, sub) in cases do
+    if ← checkExpectErr name bs sub then passed := passed + 1 else failed := failed + 1
+  -- Accepted ELF ET_EXEC
+  match inspectBinary (mkSyntheticElf 2 62) with
+  | .ok info =>
+    if info.format == .elf && info.isa? == some .x86_64 then
+      IO.println s!"  [PASS] {padRight "binary/accept_elf_exec" 34} ACCEPTED (elf, x86_64)"
+      passed := passed + 1
+    else
+      IO.println s!"  [FAIL] {padRight "binary/accept_elf_exec" 34} unexpected info {repr info}"
+      failed := failed + 1
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "binary/accept_elf_exec" 34} rejected: {e}"
+    failed := failed + 1
+  -- Accepted 64-bit Mach-O MH_EXECUTE with stub resolution
+  match inspectBinary mkSyntheticMachO64WithStubs with
+  | .ok info =>
+    let ok :=
+      info.format == .machO64 &&
+      info.isa? == some .arm64 &&
+      info.stubs.lookup? 0x1000004dc == some "_abort" &&
+      info.stubs.lookup? 0x1000004e8 == some "_free" &&
+      info.stubs.lookup? 0x1000004f4 == some "_malloc" &&
+      info.stubs.lookup? 0x100000500 == none &&
+      info.stubs.inStubSection 0x100000500 &&
+      !info.stubs.inStubSection 0x10000050c
+    if ok then
+      IO.println s!"  [PASS] {padRight "binary/macho64_stub_table" 34} RESOLVED 3 stubs + 1 local unresolved"
+      passed := passed + 1
+    else
+      IO.println s!"  [FAIL] {padRight "binary/macho64_stub_table" 34} unexpected stubs {repr info}"
+      failed := failed + 1
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "binary/macho64_stub_table" 34} error: {e}"
+    failed := failed + 1
+  return (passed, failed)
+
 private def runSelfTest : IO UInt32 := do
-  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + residue + manifest round-trip)"
+  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + residue + binary/Mach-O + manifest)"
   IO.println "--------------------------------------------------------------------------------"
   let mut passed : Nat := 0
   let mut failed : Nat := 0
@@ -806,9 +1110,14 @@ private def runSelfTest : IO UInt32 := do
     IO.println s!"  [FAIL] {padRight "manifest/json_roundtrip" 34} parse error: {e}"
     failed := failed + 1
 
-  -- 2. Static ISA positive & negative controls
+  -- 2. Binary container validation & Mach-O symbol-stub table parsing
+  let (bp, bf) ← runBinaryInspectorSelfTests
+  passed := passed + bp
+  failed := failed + bf
+
+  -- 3. Static ISA positive & negative controls (including Mach-O stub resolution)
   for tc in selfTestCases do
-    let fns := parseObjdump tc.isa tc.disasm
+    let fns := (parseObjdump tc.isa tc.disasm).map (resolveFnStubs tc.stubs)
     match findSymbolFn fns tc.spec.symbol with
     | none =>
       IO.println s!"  [FAIL] {padRight tc.name 34} symbol `{tc.spec.symbol}` not parsed"
@@ -887,19 +1196,30 @@ private def runAudit (args : List String) : IO UInt32 := do
     | IO.eprintln "error: missing required --binary <path>"
       return 1
   let manifestText ← IO.FS.readFile manifestPath
+  let binaryBytes ←
+    try
+      IO.FS.readBinFile binaryPath
+    catch e =>
+      IO.eprintln s!"error: failed to read binary '{binaryPath}': {e}"
+      return 1
+  let binInfo ← match inspectBinary binaryBytes with
+    | .ok info => pure info
+    | .error e =>
+      IO.eprintln s!"error: {binaryPath}: {e}"
+      return 1
   let disasmText ← match ← runObjdump binaryPath with
     | .ok txt  => pure txt
     | .error e =>
       IO.eprintln s!"error: {e}"
       return 1
-  let detectedIsa := detectIsaFromObjdump disasmText
+  let detectedIsa := binInfo.isa?.orElse (fun _ => detectIsaFromObjdump disasmText)
   let manifest ← match parseManifest manifestText (detectedIsa.getD .arm64) with
     | .ok m    => pure m
     | .error e =>
       IO.eprintln s!"error: failed to parse manifest '{manifestPath}': {e}"
       return 1
   let isa := opts.isaOverride.getD (detectedIsa.getD manifest.isa)
-  let fns := parseObjdump isa disasmText
+  let fns := (parseObjdump isa disasmText).map (resolveFnStubs binInfo.stubs)
 
   IO.println s!"lean-bincheck audit | isa={isa} | binary={binaryPath} | manifest={manifestPath}"
   IO.println "------------------------------------------------------------------------------------------------------------"
