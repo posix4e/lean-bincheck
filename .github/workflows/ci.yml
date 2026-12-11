@@ -27,12 +27,16 @@ jobs:
         run: |
           ./.lake/build/bin/lean-bincheck self-test
 
-      - name: Audit -O3 ELF corpus binary
+      - name: Audit -O3 ELF corpus binary (corpus.c + hand-written cx.s counterexamples)
         run: |
           mkdir -p oracles/build
-          clang -O3 oracles/corpus.c -o oracles/build/corpus
+          clang -O3 oracles/corpus.c oracles/cx.s -o oracles/build/corpus
           ./.lake/build/bin/lean-bincheck audit \
             --manifest oracles/corpus.secret.json \
+            --binary oracles/build/corpus \
+            --isa x86_64
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/cx.secret.json \
             --binary oracles/build/corpus \
             --isa x86_64
 

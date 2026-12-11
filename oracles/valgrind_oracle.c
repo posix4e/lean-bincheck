@@ -9,6 +9,10 @@
  * Build on Linux (requires `valgrind` / `<valgrind/memcheck.h>`):
  *   clang -O3 -DCORPUS_NO_MAIN -c oracles/corpus.c -o oracles/build/corpus_vg.o
  *   clang -O1 oracles/valgrind_oracle.c oracles/build/corpus_vg.o -o oracles/build/valgrind_oracle
+ *
+ * On x86-64 the hand-written counterexamples in oracles/cx.s are linked in as well:
+ *   clang -O1 -DORACLE_HAVE_CX oracles/valgrind_oracle.c oracles/build/corpus_vg.o oracles/cx.s \
+ *     -o oracles/build/valgrind_oracle
  */
 
 #include <stdint.h>
@@ -25,6 +29,32 @@ extern uint64_t bc_mut_table(uint64_t secret_idx);
 extern uint64_t bc_mut_div(uint64_t a, uint64_t b);
 extern void     bc_mut_dse_wipe(uint64_t *p);
 extern uint64_t bc_mut_spill(uint64_t a, uint64_t b, uint64_t c, uint64_t d);
+
+#ifdef ORACLE_HAVE_CX
+/* oracles/cx.s: arg0 = pointer to a 32-byte secret, arg1 = public value / scratch pointer. */
+extern uint64_t cx_base(uint64_t *s, uint64_t pub);
+extern uint64_t cx_a_index(uint64_t *s, uint64_t pub);
+extern uint64_t cx_b_narrow(uint64_t *s, uint64_t pub);
+extern uint64_t cx_c_call(uint64_t *s, uint64_t pub);
+extern uint64_t cx_d_ptr(uint64_t *s, uint64_t pub);
+extern uint64_t cx_e_untracked(uint64_t *s, uint64_t *scratch);
+
+static int run_cx(const char *sym) {
+    uint64_t s[4] = {5, 6, 7, 8};
+    uint64_t scratch[1] = {0};
+    uint64_t r;
+    VALGRIND_MAKE_MEM_UNDEFINED(s, sizeof(s));
+    if (strcmp(sym, "cx_base") == 0) r = cx_base(s, 0);
+    else if (strcmp(sym, "cx_a_index") == 0) r = cx_a_index(s, 0);
+    else if (strcmp(sym, "cx_b_narrow") == 0) r = cx_b_narrow(s, 0);
+    else if (strcmp(sym, "cx_c_call") == 0) r = cx_c_call(s, 0);
+    else if (strcmp(sym, "cx_d_ptr") == 0) r = cx_d_ptr(s, 0);
+    else if (strcmp(sym, "cx_e_untracked") == 0) r = cx_e_untracked(s, scratch);
+    else return -1;
+    VALGRIND_MAKE_MEM_DEFINED(&r, sizeof(r));
+    return (int)(r & 0);
+}
+#endif
 
 int main(int argc, char **argv) {
     if (argc != 2) {
@@ -94,6 +124,13 @@ int main(int argc, char **argv) {
         VALGRIND_MAKE_MEM_DEFINED(&r, sizeof(r));
         return (int)(r & 0);
     }
+
+#ifdef ORACLE_HAVE_CX
+    {
+        int rc = run_cx(sym);
+        if (rc >= 0) return rc;
+    }
+#endif
 
     fprintf(stderr, "unknown symbol: %s\n", sym);
     return 2;

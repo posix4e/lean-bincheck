@@ -6,11 +6,15 @@ Cross-checks every corpus symbol between `lean-bincheck` (static all-path ELF au
 and Valgrind Memcheck (`VALGRIND_MAKE_MEM_UNDEFINED` + `--error-exitcode=9`):
   - FAILS NON-ZERO if `lean-bincheck = CLEAN` AND `Valgrind = LEAK` (soundness bug!).
   - Confirms Valgrind itself catches `bc_mut_branch` (oracle liveness check).
+  - On x86-64 also links the hand-written counterexamples in `oracles/cx.s`
+    (manifest `oracles/cx.secret.json`) and requires, for every one of them,
+    `Valgrind = LEAK` AND `lean-bincheck = FAIL`.
   - Demonstrates why `lean-bincheck` strictly dominates Valgrind on DSE wipes and stack spills.
 """
 
 import argparse
 import json
+import platform
 import shutil
 import subprocess
 import sys
@@ -21,6 +25,8 @@ ORACLES = ROOT / "oracles"
 BUILD = ORACLES / "build"
 BINCHECK = ROOT / ".lake" / "build" / "bin" / "lean-bincheck"
 MANIFEST = ORACLES / "corpus.secret.json"
+CX_SOURCE = ORACLES / "cx.s"
+CX_MANIFEST = ORACLES / "cx.secret.json"
 
 VALGRIND_LEAK_CODE = 9
 
@@ -55,32 +61,50 @@ def main() -> int:
     BUILD.mkdir(parents=True, exist_ok=True)
     corpus_obj = BUILD / "corpus_vg.o"
     vg_bin = BUILD / "valgrind_oracle"
-    audit_json = BUILD / "valgrind_audit.json"
+    have_cx = platform.machine().lower() in ("x86_64", "amd64")
 
-    # 1. Compile corpus.c at -O3 and link valgrind_oracle
+    # 1. Compile corpus.c at -O3 and link valgrind_oracle (plus cx.s on x86-64)
     run(["clang", "-O3", "-DCORPUS_NO_MAIN", "-c", str(ORACLES / "corpus.c"), "-o", str(corpus_obj)])
-    run(["clang", "-O1", str(ORACLES / "valgrind_oracle.c"), str(corpus_obj), "-o", str(vg_bin)])
+    link_cmd = ["clang", "-O1", str(ORACLES / "valgrind_oracle.c"), str(corpus_obj), "-o", str(vg_bin)]
+    if have_cx:
+        link_cmd[2:2] = ["-DORACLE_HAVE_CX"]
+        link_cmd.insert(-2, str(CX_SOURCE))
+    run(link_cmd)
 
-    # 2. Audit the exact Valgrind oracle binary with lean-bincheck
-    audit_proc = run(
-        [str(BINCHECK), "audit", "--manifest", str(MANIFEST), "--binary", str(vg_bin), "--json", str(audit_json)],
-        check=False,
-    )
-    if audit_proc.returncode != 0:
-        print(audit_proc.stdout)
-        print(audit_proc.stderr, file=sys.stderr)
-        print("FAIL: lean-bincheck audit failed on valgrind_oracle binary", file=sys.stderr)
-        return 1
-
-    audit_data = json.loads(audit_json.read_text())
-    results = audit_data["results"]
+    # 2. Audit the exact Valgrind oracle binary with lean-bincheck, one manifest at a time.
+    #    A non-zero audit exit is recorded but does not stop the run: the table below
+    #    should still show which symbol disagreed.
+    failures = []
+    manifests = [(MANIFEST, BUILD / "valgrind_audit.json")]
+    if have_cx:
+        manifests.append((CX_MANIFEST, BUILD / "valgrind_audit_cx.json"))
+    results = []
+    cx_symbols = set()
+    audit_data = {}
+    for manifest, audit_json in manifests:
+        if audit_json.exists():
+            audit_json.unlink()
+        audit_proc = run(
+            [str(BINCHECK), "audit", "--manifest", str(manifest), "--binary", str(vg_bin), "--json", str(audit_json)],
+            check=False,
+        )
+        if audit_proc.returncode != 0:
+            print(audit_proc.stdout)
+            print(audit_proc.stderr, file=sys.stderr)
+            failures.append(f"lean-bincheck audit exited {audit_proc.returncode} for {manifest.name}")
+        if not audit_json.exists():
+            print(f"FAIL: lean-bincheck audit produced no report for {manifest.name}", file=sys.stderr)
+            return 1
+        audit_data = json.loads(audit_json.read_text())
+        results.extend(audit_data["results"])
+        if manifest == CX_MANIFEST:
+            cx_symbols = {r["symbol"] for r in audit_data["results"]}
 
     print(f"Oracle 3: Valgrind ctgrind Differential Oracle | isa={audit_data['isa']}")
     print("-" * 108)
     print(f"{'SYMBOL':22} {'BINCHECK':10} {'VALGRIND':10} {'STATUS':24} NOTES")
     print("-" * 108)
 
-    failures = []
     vg_caught_branch = False
 
     for bc in results:
@@ -120,10 +144,19 @@ def main() -> int:
             kinds = ",".join(bc["findingKinds"])
             note = f"lean-bincheck caught [{kinds}] (blind spot for Valgrind)"
 
+        # Every cx.s counterexample is a real secret-dependent branch: both tools must flag it.
+        if sym in cx_symbols:
+            if not vg_leaked:
+                failures.append(f"{sym}: counterexample was not caught by Valgrind (oracle liveness check failed)")
+            if "symbol-not-found" in bc["findingKinds"]:
+                failures.append(f"{sym}: counterexample missing from the audited binary")
+
         print(f"{sym:22} {bc_label:10} {vg_label:10} {status:24} {note}")
 
     if not vg_caught_branch:
         failures.append("bc_mut_branch was not caught by Valgrind (oracle liveness check failed)")
+    if have_cx and len(cx_symbols) != 6:
+        failures.append(f"expected 6 cx.s counterexamples in {CX_MANIFEST.name}, found {len(cx_symbols)}")
 
     print("-" * 108)
     if failures:

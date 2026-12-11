@@ -40,8 +40,8 @@ def Isa.fpReg : Isa → String
   | .x86_64 => "rbp"
   | .arm64  => "x29"
 
-/-- Normalize a register name (including portable `arg0`..`arg7` aliases and sub-registers)
-    to its canonical 64-bit architectural register name for `isa`. -/
+/-- Normalize a register name (including portable `arg0`..`arg7` aliases, sub-registers and
+    vector-register aliases) to its canonical architectural register name for `isa`. -/
 def Isa.normalizeReg (isa : Isa) (raw : String) : String :=
   let s0 := raw.trimAscii.toString.toLower
   let s := if s0.startsWith "%" then (s0.drop 1).toString else s0
@@ -75,7 +75,9 @@ def Isa.normalizeReg (isa : Isa) (raw : String) : String :=
       | "r14" | "r14d" | "r14w" | "r14b"      => "r14"
       | "r15" | "r15d" | "r15w" | "r15b"      => "r15"
       | "rip" | "eip"                         => "rip"
-      | _                                     => s
+      | _ =>
+        -- %ymmN / %zmmN alias %xmmN
+        if s.startsWith "ymm" || s.startsWith "zmm" then "xmm" ++ (s.drop 3).toString else s
     | .arm64 =>
       match s with
       | "wzr" | "xzr" => "xzr"
@@ -83,11 +85,14 @@ def Isa.normalizeReg (isa : Isa) (raw : String) : String :=
       | "fp"  | "x29" | "w29" => "x29"
       | "lr"  | "x30" | "w30" => "x30"
       | _ =>
-        if s.startsWith "w" then
-          let rest := (s.drop 1).toString
-          if !rest.isEmpty && rest.toList.all Char.isDigit then
-            "x" ++ rest
-          else s
+        -- drop a vector arrangement suffix (`v0.16b` → `v0`)
+        let s := match s.splitOn "." with | h :: _ => h | [] => s
+        let rest := (s.drop 1).toString
+        let numbered := !rest.isEmpty && rest.toList.all Char.isDigit
+        if numbered && s.startsWith "w" then "x" ++ rest
+        -- bN / hN / sN / dN / qN alias vN
+        else if numbered && (s.startsWith "q" || s.startsWith "d" || s.startsWith "s" ||
+                             s.startsWith "h" || s.startsWith "b") then "v" ++ rest
         else s
 
 /-- Verification tier in the two-tier app gate. -/

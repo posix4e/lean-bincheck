@@ -441,6 +441,336 @@ private def selfTestCases : List SelfTestCase := [
       "100000588: d65f03c0    \tret\n"
     expectClean := false
     expectedKinds := ["assert-call", "outlined-call"]
+  },
+  -- ==================== FAIL-CLOSED REGRESSIONS (issue #1) ====================
+  -- B: a 1-byte public store must not clear an 8-byte secret stack slot.
+  {
+    name := "x86_64/fc_narrow_store"
+    isa := .x86_64
+    spec := { symbol := "fc_narrow_store", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002000 <fc_narrow_store>:\n" ++
+      "    2000:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
+      "    2004:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
+      "    2007:\t48 89 44 24 08       \tmov    %rax,0x8(%rsp)\n" ++
+      "    200c:\tc6 44 24 08 00       \tmovb   $0x0,0x8(%rsp)\n" ++
+      "    2011:\t48 8b 44 24 08       \tmov    0x8(%rsp),%rax\n" ++
+      "    2016:\t48 c7 44 24 08 00 00 \tmovq   $0x0,0x8(%rsp)\n" ++
+      "    201d:\t00 00 \n" ++
+      "    201f:\t48 83 c4 18          \tadd    $0x18,%rsp\n" ++
+      "    2023:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    2026:\t74 06                \tje     202e <fc_narrow_store+0x2e>\n" ++
+      "    2028:\tb8 01 00 00 00       \tmov    $0x1,%eax\n" ++
+      "    202d:\tc3                   \tret\n" ++
+      "    202e:\tb8 02 00 00 00       \tmov    $0x2,%eax\n" ++
+      "    2033:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- B: a load that overlaps a secret slot at a different offset is secret.
+  {
+    name := "x86_64/fc_overlap_load"
+    isa := .x86_64
+    spec := { symbol := "fc_overlap_load", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002040 <fc_overlap_load>:\n" ++
+      "    2040:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
+      "    2044:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
+      "    2047:\t48 89 44 24 08       \tmov    %rax,0x8(%rsp)\n" ++
+      "    204c:\t8b 44 24 0c          \tmov    0xc(%rsp),%eax\n" ++
+      "    2050:\t48 c7 44 24 08 00 00 \tmovq   $0x0,0x8(%rsp)\n" ++
+      "    2057:\t00 00 \n" ++
+      "    2059:\t48 83 c4 18          \tadd    $0x18,%rsp\n" ++
+      "    205d:\t85 c0                \ttest   %eax,%eax\n" ++
+      "    205f:\t74 01                \tje     2062 <fc_overlap_load+0x22>\n" ++
+      "    2061:\tc3                   \tret\n" ++
+      "    2062:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- B (registers): an 8-bit write must not clear the rest of a secret register.
+  {
+    name := "x86_64/fc_narrow_reg_write"
+    isa := .x86_64
+    spec := { symbol := "fc_narrow_reg_write", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002070 <fc_narrow_reg_write>:\n" ++
+      "    2070:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
+      "    2073:\tb0 00                \tmov    $0x0,%al\n" ++
+      "    2075:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    2078:\t74 01                \tje     207b <fc_narrow_reg_write+0xb>\n" ++
+      "    207a:\tc3                   \tret\n" ++
+      "    207b:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- C: the result of an unknown callee is secret.
+  {
+    name := "x86_64/fc_call_result"
+    isa := .x86_64
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002080 <fc_call_result>:\n" ++
+      "    2080:\t48 83 ec 08          \tsub    $0x8,%rsp\n" ++
+      "    2084:\te8 77 0f 00 00       \tcall   3000 <fc_ext>\n" ++
+      "    2089:\t48 83 c4 08          \tadd    $0x8,%rsp\n" ++
+      "    208d:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    2090:\t74 01                \tje     2093 <fc_call_result+0x13>\n" ++
+      "    2092:\tc3                   \tret\n" ++
+      "    2093:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- C: an unknown callee may fill a stack slot whose address it was given.
+  {
+    name := "x86_64/fc_call_out_param"
+    isa := .x86_64
+    spec := { symbol := "fc_call_out_param", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "00000000000020a0 <fc_call_out_param>:\n" ++
+      "    20a0:\t48 83 ec 18          \tsub    $0x18,%rsp\n" ++
+      "    20a4:\t48 8d 74 24 08       \tlea    0x8(%rsp),%rsi\n" ++
+      "    20a9:\te8 52 0f 00 00       \tcall   3000 <fc_ext>\n" ++
+      "    20ae:\t48 8b 4c 24 08       \tmov    0x8(%rsp),%rcx\n" ++
+      "    20b3:\t48 83 c4 18          \tadd    $0x18,%rsp\n" ++
+      "    20b7:\t48 85 c9             \ttest   %rcx,%rcx\n" ++
+      "    20ba:\t74 01                \tje     20bd <fc_call_out_param+0x1d>\n" ++
+      "    20bc:\tc3                   \tret\n" ++
+      "    20bd:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- C: allowlisted allocators return a public pointer (NULL check is fine).
+  {
+    name := "x86_64/fc_alloc_result_public"
+    isa := .x86_64
+    spec := { symbol := "fc_alloc_result_public", pubRegs := ["rdi"] }
+    disasm :=
+      "00000000000020c0 <fc_alloc_result_public>:\n" ++
+      "    20c0:\t48 83 ec 08          \tsub    $0x8,%rsp\n" ++
+      "    20c4:\te8 67 ef ff ff       \tcall   1030 <malloc@plt>\n" ++
+      "    20c9:\t48 83 c4 08          \tadd    $0x8,%rsp\n" ++
+      "    20cd:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    20d0:\t74 01                \tje     20d3 <fc_alloc_result_public+0x13>\n" ++
+      "    20d2:\tc3                   \tret\n" ++
+      "    20d3:\tc3                   \tret\n"
+    expectClean := true
+  },
+  -- D: pointer + public register still points into the secret object.
+  {
+    name := "x86_64/fc_ptr_add_reg"
+    isa := .x86_64
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "00000000000020e0 <fc_ptr_add_reg>:\n" ++
+      "    20e0:\t48 89 f8             \tmov    %rdi,%rax\n" ++
+      "    20e3:\t48 01 f0             \tadd    %rsi,%rax\n" ++
+      "    20e6:\t48 8b 00             \tmov    (%rax),%rax\n" ++
+      "    20e9:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    20ec:\t74 01                \tje     20ef <fc_ptr_add_reg+0xf>\n" ++
+      "    20ee:\tc3                   \tret\n" ++
+      "    20ef:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- D: lea with an index.
+  {
+    name := "x86_64/fc_lea_index"
+    isa := .x86_64
+    spec := { symbol := "fc_lea_index", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002100 <fc_lea_index>:\n" ++
+      "    2100:\t48 8d 04 f7          \tlea    (%rdi,%rsi,8),%rax\n" ++
+      "    2104:\t48 8b 00             \tmov    (%rax),%rax\n" ++
+      "    2107:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    210a:\t74 01                \tje     210d <fc_lea_index+0xd>\n" ++
+      "    210c:\tc3                   \tret\n" ++
+      "    210d:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- D: two paths reach a load with the same pointer at different offsets.
+  {
+    name := "x86_64/fc_ptr_join"
+    isa := .x86_64
+    spec := { symbol := "fc_ptr_join", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002120 <fc_ptr_join>:\n" ++
+      "    2120:\t48 89 f8             \tmov    %rdi,%rax\n" ++
+      "    2123:\teb 0b                \tjmp    2130 <fc_ptr_join+0x10>\n" ++
+      "    2125:\t48 8b 10             \tmov    (%rax),%rdx\n" ++
+      "    2128:\t48 85 d2             \ttest   %rdx,%rdx\n" ++
+      "    212b:\t74 01                \tje     212e <fc_ptr_join+0xe>\n" ++
+      "    212d:\tc3                   \tret\n" ++
+      "    212e:\tc3                   \tret\n" ++
+      "    212f:\t90                   \tnop\n" ++
+      "    2130:\t48 85 f6             \ttest   %rsi,%rsi\n" ++
+      "    2133:\t74 f0                \tje     2125 <fc_ptr_join+0x5>\n" ++
+      "    2135:\t48 83 c0 08          \tadd    $0x8,%rax\n" ++
+      "    2139:\teb ea                \tjmp    2125 <fc_ptr_join+0x5>\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- D: zero stores through a pointer at an unknown offset do not count as a wipe.
+  {
+    name := "x86_64/fc_wipe_unknown_offset"
+    isa := .x86_64
+    spec := {
+      symbol := "fc_wipe_unknown_offset", pubRegs := ["rsi"],
+      objShapes := [{ reg := "rdi", sizeBytes := 32 }], expectWipeBytes := 32
+    }
+    disasm :=
+      "0000000000002140 <fc_wipe_unknown_offset>:\n" ++
+      "    2140:\t48 8d 04 f7          \tlea    (%rdi,%rsi,8),%rax\n" ++
+      "    2144:\t48 c7 00 00 00 00 00 \tmovq   $0x0,(%rax)\n" ++
+      "    214b:\t48 c7 40 08 00 00 00 \tmovq   $0x0,0x8(%rax)\n" ++
+      "    2152:\t00 \n" ++
+      "    2153:\t48 c7 40 10 00 00 00 \tmovq   $0x0,0x10(%rax)\n" ++
+      "    215a:\t00 \n" ++
+      "    215b:\t48 c7 40 18 00 00 00 \tmovq   $0x0,0x18(%rax)\n" ++
+      "    2162:\t00 \n" ++
+      "    2163:\te9 c8 ee ff ff       \tjmp    1030 <free@plt>\n"
+    expectClean := false
+    expectedKinds := ["missing-wipe"]
+  },
+  -- E: a load through a pointer the manifest does not describe is secret.
+  {
+    name := "x86_64/fc_untracked_load"
+    isa := .x86_64
+    spec := { symbol := "fc_untracked_load", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002170 <fc_untracked_load>:\n" ++
+      "    2170:\t48 8b 0e             \tmov    (%rsi),%rcx\n" ++
+      "    2173:\t48 85 c9             \ttest   %rcx,%rcx\n" ++
+      "    2176:\t74 01                \tje     2179 <fc_untracked_load+0x9>\n" ++
+      "    2178:\tc3                   \tret\n" ++
+      "    2179:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- E: a secret stored through an untracked pointer is reported even without a reload.
+  {
+    name := "x86_64/fc_untracked_store"
+    isa := .x86_64
+    spec := { symbol := "fc_untracked_store", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002180 <fc_untracked_store>:\n" ++
+      "    2180:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
+      "    2183:\t48 89 06             \tmov    %rax,(%rsi)\n" ++
+      "    2186:\t31 c0                \txor    %eax,%eax\n" ++
+      "    2188:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["untracked-secret-store"]
+  },
+  -- E: rip-relative global data stays public.
+  {
+    name := "x86_64/fc_global_load_public"
+    isa := .x86_64
+    spec := { symbol := "fc_global_load_public", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "0000000000002190 <fc_global_load_public>:\n" ++
+      "    2190:\t48 8b 05 69 1e 00 00 \tmov    0x1e69(%rip),%rax        # 4000 <fc_flag>\n" ++
+      "    2197:\t48 85 c0             \ttest   %rax,%rax\n" ++
+      "    219a:\t74 01                \tje     219d <fc_global_load_public+0xd>\n" ++
+      "    219c:\tc3                   \tret\n" ++
+      "    219d:\tc3                   \tret\n"
+    expectClean := true
+  },
+  -- Fail closed: a line inside the symbol that is not an instruction.
+  {
+    name := "x86_64/fc_unparsed_line"
+    isa := .x86_64
+    spec := { symbol := "fc_unparsed_line", secretRegs := ["rdi"] }
+    disasm :=
+      "00000000000021a0 <fc_unparsed_line>:\n" ++
+      "    21a0:\t48 89 f8             \tmov    %rdi,%rax\n" ++
+      "\t(disassembler gave up here)\n" ++
+      "    21a6:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["unparsed-line"]
+  },
+  -- Fail closed: an instruction the transfer function has no model for.
+  {
+    name := "x86_64/fc_unmodelled_insn"
+    isa := .x86_64
+    spec := { symbol := "fc_unmodelled_insn", secretRegs := ["rdi"] }
+    disasm :=
+      "00000000000021b0 <fc_unmodelled_insn>:\n" ++
+      "    21b0:\t0f 31                \trdtsc\n" ++
+      "    21b2:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["unmodelled-instruction"]
+  },
+  -- Fail closed: indirect jump through a secret register.
+  {
+    name := "x86_64/fc_secret_indirect_jmp"
+    isa := .x86_64
+    spec := { symbol := "fc_secret_indirect_jmp", objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "00000000000021c0 <fc_secret_indirect_jmp>:\n" ++
+      "    21c0:\t48 8b 07             \tmov    (%rdi),%rax\n" ++
+      "    21c3:\tff e0                \tjmp    *%rax\n"
+    expectClean := false
+    expectedKinds := ["secret-indirect-branch"]
+  },
+  -- Fail closed: sbb reads the (secret) carry flag.
+  {
+    name := "x86_64/fc_sbb_secret_carry"
+    isa := .x86_64
+    spec := { symbol := "fc_sbb_secret_carry", pubRegs := ["rsi"], objShapes := [{ reg := "rdi", sizeBytes := 32 }] }
+    disasm :=
+      "00000000000021d0 <fc_sbb_secret_carry>:\n" ++
+      "    21d0:\t48 3b 37             \tcmp    (%rdi),%rsi\n" ++
+      "    21d3:\t19 c0                \tsbb    %eax,%eax\n" ++
+      "    21d5:\t85 c0                \ttest   %eax,%eax\n" ++
+      "    21d7:\t74 01                \tje     21da <fc_sbb_secret_carry+0xa>\n" ++
+      "    21d9:\tc3                   \tret\n" ++
+      "    21da:\tc3                   \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  -- ARM64 equivalents of C, D, E.
+  {
+    name := "arm64/fc_call_result"
+    isa := .arm64
+    spec := { symbol := "fc_call_result", objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    disasm :=
+      "0000000100002000 <_fc_call_result>:\n" ++
+      "100002000: a9bf7bfd    \tstp\tx29, x30, [sp, #-0x10]!\n" ++
+      "100002004: 94000400    \tbl\t0x100003004 <_fc_ext>\n" ++
+      "100002008: a8c17bfd    \tldp\tx29, x30, [sp], #0x10\n" ++
+      "10000200c: b4000040    \tcbz\tx0, 0x100002014 <_fc_call_result+0x14>\n" ++
+      "100002010: d65f03c0    \tret\n" ++
+      "100002014: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  {
+    name := "arm64/fc_ptr_add_reg"
+    isa := .arm64
+    spec := { symbol := "fc_ptr_add_reg", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    disasm :=
+      "0000000100002020 <_fc_ptr_add_reg>:\n" ++
+      "100002020: 8b010008    \tadd\tx8, x0, x1\n" ++
+      "100002024: f9400109    \tldr\tx9, [x8]\n" ++
+      "100002028: b4000049    \tcbz\tx9, 0x100002030 <_fc_ptr_add_reg+0x10>\n" ++
+      "10000202c: d65f03c0    \tret\n" ++
+      "100002030: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
+  },
+  {
+    name := "arm64/fc_untracked_load"
+    isa := .arm64
+    spec := { symbol := "fc_untracked_load", pubRegs := ["x1"], objShapes := [{ reg := "x0", sizeBytes := 32 }] }
+    disasm :=
+      "0000000100002040 <_fc_untracked_load>:\n" ++
+      "100002040: f9400029    \tldr\tx9, [x1]\n" ++
+      "100002044: b4000049    \tcbz\tx9, 0x10000204c <_fc_untracked_load+0xc>\n" ++
+      "100002048: d65f03c0    \tret\n" ++
+      "10000204c: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-branch"]
   }
 ]
 
