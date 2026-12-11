@@ -23,11 +23,12 @@ jobs:
         run: |
           lake build
 
-      - name: Run built-in x86-64 + ARM64 + binary/Mach-O self-test
+      - name: Run built-in x86-64 + ARM64 + vendor-list + binary/Mach-O self-test
         run: |
           ./.lake/build/bin/lean-bincheck self-test
+          python3 oracles/verify_vendor_lists.py
 
-      - name: Audit -O3 ELF corpus, non-tail stubs, and refuse unlinked .o
+      - name: Audit -O3 ELF corpus, shifts, non-tail stubs, and refuse unlinked .o
         run: |
           mkdir -p oracles/build
           clang -O3 oracles/corpus.c oracles/cx.s -o oracles/build/corpus
@@ -38,6 +39,16 @@ jobs:
           ./.lake/build/bin/lean-bincheck audit \
             --manifest oracles/cx.secret.json \
             --binary oracles/build/corpus \
+            --isa x86_64
+          clang -O3 oracles/shifts.c -o oracles/build/shifts
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/shifts.secret.json \
+            --binary oracles/build/shifts \
+            --isa x86_64
+          clang -O3 -mbmi2 oracles/shifts.c -o oracles/build/shifts-bmi2
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/shifts.secret.json \
+            --binary oracles/build/shifts-bmi2 \
             --isa x86_64
           clang -O3 oracles/stubs.c -o oracles/build/stubs
           ./.lake/build/bin/lean-bincheck audit \
@@ -78,11 +89,12 @@ jobs:
         run: |
           lake build
 
-      - name: Run built-in x86-64 + ARM64 + binary/Mach-O self-test
+      - name: Run built-in x86-64 + ARM64 + vendor-list + binary/Mach-O self-test
         run: |
           ./.lake/build/bin/lean-bincheck self-test
+          python3 oracles/verify_vendor_lists.py
 
-      - name: Audit -O3 arm64 Mach-O corpus, dylib, non-tail stubs, and refuse unlinked .o
+      - name: Audit -O3 arm64 Mach-O corpus, dylib, shifts, non-tail stubs, and refuse unlinked .o
         run: |
           mkdir -p oracles/build
           clang -O3 oracles/corpus.c -o oracles/build/corpus
@@ -94,6 +106,11 @@ jobs:
           ./.lake/build/bin/lean-bincheck audit \
             --manifest oracles/corpus.secret.json \
             --binary oracles/build/libcorpus.dylib \
+            --isa arm64
+          clang -O3 oracles/shifts.c -o oracles/build/shifts
+          ./.lake/build/bin/lean-bincheck audit \
+            --manifest oracles/shifts.secret.json \
+            --binary oracles/build/shifts \
             --isa arm64
           clang -O3 oracles/stubs.c -o oracles/build/stubs
           ./.lake/build/bin/lean-bincheck audit \

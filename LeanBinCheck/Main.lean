@@ -49,6 +49,7 @@ private def reportToJson (spec : SymbolSpec) (r : AuditReport) : JsonVal :=
     ("instrCount", .jInt (Int.ofNat r.instrCount)),
     ("secretBranches", .jInt (Int.ofNat r.secretBranches)),
     ("secretAddrs", .jInt (Int.ofNat r.secretAddrs)),
+    ("secretShiftCounts", .jInt (Int.ofNat r.secretShiftCounts)),
     ("nonDoitOps", .jArr (r.nonDoitOps.map .jStr)),
     ("secretSpillStores", .jInt (Int.ofNat r.secretSpillStores)),
     ("liveSecretSlotsAtCall", .jInt (Int.ofNat r.liveSecretSlotsAtCall)),
@@ -914,6 +915,215 @@ private def selfTestCases : List SelfTestCase := [
     }
     expectClean := false
     expectedKinds := ["secret-branch"]
+  },
+  -- ==================== DOIT/DIT VENDOR ALIGNMENT & SHIFT COUNTS (issue #5) ====================
+  -- x86-64: public shift counts (%cl, immediate, shlx/shrx, shld) on secret values are CLEAN.
+  {
+    name := "x86_64/clean_public_shifts"
+    isa := .x86_64
+    spec := { symbol := "bc_clean_pub_shifts", secretRegs := ["rdi"], pubRegs := ["rsi", "rdx"] }
+    disasm :=
+      "0000000000003000 <bc_clean_pub_shifts>:\n" ++
+      "    3000:\t89 f1                \tmovl   %esi,%ecx\n" ++
+      "    3002:\t48 d3 e7             \tshlq   %cl,%rdi\n" ++
+      "    3005:\t48 d3 ef             \tshrq   %cl,%rdi\n" ++
+      "    3008:\t48 d3 ff             \tsarq   %cl,%rdi\n" ++
+      "    300b:\t48 d3 c7             \trolq   %cl,%rdi\n" ++
+      "    300e:\t48 d3 cf             \trorq   %cl,%rdi\n" ++
+      "    3011:\t48 0f a5 d7          \tshldq  %cl,%rdx,%rdi\n" ++
+      "    3015:\t48 c1 e7 07          \tshlq   $0x7,%rdi\n" ++
+      "    3019:\t48 d1 ef             \tshrq   %rdi\n" ++
+      "    301c:\tc4 e2 c9 f7 c7       \tshlxq  %rsi,%rdi,%rax\n" ++
+      "    3021:\tc4 e2 cb f7 c0       \tshrxq  %rsi,%rax,%rax\n" ++
+      "    3026:\tc3                   \tretq\n"
+    expectClean := true
+  },
+  -- x86-64: newly added Intel DOIT CMOV{O,NO,P,NP} + CQO + audited structural ops are CLEAN.
+  {
+    name := "x86_64/clean_doit_cmov_cqo_struct"
+    isa := .x86_64
+    spec := { symbol := "bc_clean_doit_cmov", secretRegs := ["rdi", "rsi"] }
+    disasm :=
+      "0000000000003030 <bc_clean_doit_cmov>:\n" ++
+      "    3030:\tf3 0f 1e fa          \tendbr64\n" ++
+      "    3034:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3037:\t48 99                \tcqto\n" ++
+      "    3039:\t48 01 f0             \taddq   %rsi,%rax\n" ++
+      "    303c:\t48 0f 40 c6          \tcmovoq %rsi,%rax\n" ++
+      "    3040:\t48 0f 41 c7          \tcmovnoq %rdi,%rax\n" ++
+      "    3044:\t48 0f 4a c2          \tcmovpq %rdx,%rax\n" ++
+      "    3048:\t48 0f 4b c6          \tcmovnpq %rsi,%rax\n" ++
+      "    304c:\t66 0f 1f 44 00 00    \tnopw   0x0(%rax,%rax,1)\n" ++
+      "    3052:\t0f ae e8             \tlfence\n" ++
+      "    3055:\tf8                   \tclc\n" ++
+      "    3056:\tc3                   \tretq\n"
+    expectClean := true
+  },
+  -- x86-64: secret shift count in %cl (`shl`/`shr`/`sar`/`sal`/`rol`/`ror`) MUST FAIL.
+  {
+    name := "x86_64/mut_secret_shift_cl"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shift_cl", secretRegs := ["rdi", "rsi"] }
+    disasm :=
+      "0000000000003060 <bc_mut_shift_cl>:\n" ++
+      "    3060:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3063:\t48 d3 e7             \tshlq   %cl,%rdi\n" ++
+      "    3066:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3069:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: secret shift count on a PUBLIC value MUST STILL FAIL.
+  {
+    name := "x86_64/mut_secret_shift_pub_val"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shift_pub_val", secretRegs := ["rsi"], pubRegs := ["rdi"] }
+    disasm :=
+      "0000000000003070 <bc_mut_shift_pub_val>:\n" ++
+      "    3070:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3073:\t48 d3 ef             \tshrq   %cl,%rdi\n" ++
+      "    3076:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    3079:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: secret rotate count (`rolq %cl`) and 2-op implicit-%cl `shldq` MUST FAIL.
+  {
+    name := "x86_64/mut_secret_rol_and_shld"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_rol_shld", secretRegs := ["rdi", "rsi"], pubRegs := ["rdx"] }
+    disasm :=
+      "0000000000003080 <bc_mut_rol_shld>:\n" ++
+      "    3080:\t48 89 f1             \tmovq   %rsi,%rcx\n" ++
+      "    3083:\t48 d3 c7             \trolq   %cl,%rdi\n" ++
+      "    3086:\t48 0f a5 d7          \tshldq  %rdx,%rdi\n" ++
+      "    308a:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    308d:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: BMI2 `shlxq`/`shrxq` with secret count register MUST FAIL.
+  {
+    name := "x86_64/mut_secret_shlx_shrx"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_shlx_cnt", secretRegs := ["rsi"], pubRegs := ["rdi"] }
+    disasm :=
+      "0000000000003090 <bc_mut_shlx_cnt>:\n" ++
+      "    3090:\tc4 e2 c9 f7 c7       \tshlxq  %rsi,%rdi,%rax\n" ++
+      "    3095:\tc4 e2 cb f7 c0       \tshrxq  %rsi,%rax,%rax\n" ++
+      "    309a:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  -- x86-64: removed non-DOIT scalar ops (`sarx`, `bextr`, `blsi`, `cdqe`) on secrets MUST FAIL `non-doit`.
+  {
+    name := "x86_64/mut_removed_non_doit_sarx"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_sarx", secretRegs := ["rdi"], pubRegs := ["rsi"] }
+    disasm :=
+      "00000000000030a0 <bc_mut_sarx>:\n" ++
+      "    30a0:\tc4 e2 ca f7 c7       \tsarxq  %rsi,%rdi,%rax\n" ++
+      "    30a5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  {
+    name := "x86_64/mut_removed_non_doit_bextr"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_bextr", secretRegs := ["rdi"], pubRegs := ["rsi"] }
+    disasm :=
+      "00000000000030b0 <bc_mut_bextr>:\n" ++
+      "    30b0:\tc4 e2 c8 f7 c7       \tbextrq %rsi,%rdi,%rax\n" ++
+      "    30b5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  {
+    name := "x86_64/mut_removed_non_doit_cdqe"
+    isa := .x86_64
+    spec := { symbol := "bc_mut_cdqe", secretRegs := ["rdi"] }
+    disasm :=
+      "00000000000030c0 <bc_mut_cdqe>:\n" ++
+      "    30c0:\t48 89 f8             \tmovq   %rdi,%rax\n" ++
+      "    30c3:\t48 98                \tcltq\n" ++
+      "    30c5:\tc3                   \tretq\n"
+    expectClean := false
+    expectedKinds := ["non-doit"]
+  },
+  -- ARM64: public shift counts (immediate + register `lsl`/`lsrv`/`asrv`/`rorv`) on secrets are CLEAN.
+  {
+    name := "arm64/clean_public_shifts"
+    isa := .arm64
+    spec := { symbol := "bc_clean_pub_shifts", secretRegs := ["x0"], pubRegs := ["x1"] }
+    disasm :=
+      "0000000100003000 <_bc_clean_pub_shifts>:\n" ++
+      "100003000: 9ac12008    \tlsl\tx8, x0, x1\n" ++
+      "100003004: 9ac12509    \tlsrv\tx9, x8, x1\n" ++
+      "100003008: 9ac1292a    \tasrv\tx10, x9, x1\n" ++
+      "10000300c: 9ac12d4b    \trorv\tx11, x10, x1\n" ++
+      "100003010: ca401d60    \teor\tx0, x11, x0, lsr #7\n" ++
+      "100003014: d65f03c0    \tret\n"
+    expectClean := true
+  },
+  -- ARM64: Arm A64 2026-09 DIT additions (`clz`/`cls`/`ctz`/`cnt`/`abs`/`smax`/`crc32x`) +
+  -- non-DIT constant materialization (`movz`/`movn`/`adrp`/literal `ldr`) overwriting a secret reg are CLEAN.
+  {
+    name := "arm64/clean_dit_2026_09_and_const"
+    isa := .arm64
+    spec := { symbol := "bc_clean_dit_2026_09", secretRegs := ["x0", "x1"] }
+    disasm :=
+      "0000000100003020 <_bc_clean_dit_2026_09>:\n" ++
+      "100003020: d503233f    \tpaciasp\n" ++
+      "100003024: d503245f    \tbti\tc\n" ++
+      "100003028: dac01008    \tclz\tx8, x0\n" ++
+      "10000302c: dac01409    \tcls\tx9, x0\n" ++
+      "100003030: dac0180a    \tctz\tx10, x0\n" ++
+      "100003034: dac01c0b    \tcnt\tx11, x0\n" ++
+      "100003038: dac0200c    \tabs\tx12, x0\n" ++
+      "10000303c: 9ac1600d    \tsmax\tx13, x0, x1\n" ++
+      "100003040: 9ac14c0e    \tcrc32x\tw14, w0, x1\n" ++
+      "100003044: d2824680    \tmovz\tx0, #0x1234\n" ++
+      "100003048: 92800001    \tmovn\tx1, #0x0\n" ++
+      "10000304c: 90000002    \tadrp\tx2, 0x100004000\n" ++
+      "100003050: 58000100    \tldr\tx0, 0x100003070 <const_pool>\n" ++
+      "100003054: ca080000    \teor\tx0, x0, x8\n" ++
+      "100003058: ca090000    \teor\tx0, x0, x9\n" ++
+      "10000305c: ca0a0000    \teor\tx0, x0, x10\n" ++
+      "100003060: ca0b0000    \teor\tx0, x0, x11\n" ++
+      "100003064: ca0c0000    \teor\tx0, x0, x12\n" ++
+      "100003068: ca0d0000    \teor\tx0, x0, x13\n" ++
+      "10000306c: ca0e0000    \teor\tx0, x0, x14\n" ++
+      "100003070: d5033fbf    \tdmb\tish\n" ++
+      "100003074: d50323bf    \tautiasp\n" ++
+      "100003078: d65f03c0    \tret\n"
+    expectClean := true
+  },
+  -- ARM64: secret shift count in `lsl`/`lsrv`/`asrv`/`rorv` (even on PUBLIC value) MUST FAIL.
+  {
+    name := "arm64/mut_secret_lsl_reg"
+    isa := .arm64
+    spec := { symbol := "bc_mut_lsl_reg", secretRegs := ["x0", "x1"] }
+    disasm :=
+      "0000000100003080 <_bc_mut_lsl_reg>:\n" ++
+      "100003080: 9ac12000    \tlsl\tx0, x0, x1\n" ++
+      "100003084: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
+  },
+  {
+    name := "arm64/mut_secret_lsrv_asrv_rorv"
+    isa := .arm64
+    spec := { symbol := "bc_mut_var_shifts", secretRegs := ["x1"], pubRegs := ["x0"] }
+    disasm :=
+      "0000000100003090 <_bc_mut_var_shifts>:\n" ++
+      "100003090: 9ac12408    \tlsrv\tx8, x0, x1\n" ++
+      "100003094: 9ac12809    \tasrv\tx9, x0, x1\n" ++
+      "100003098: 9ac12c0a    \trorv\tx10, x0, x1\n" ++
+      "10000309c: ca090100    \teor\tx0, x8, x9\n" ++
+      "1000030a0: ca0a0000    \teor\tx0, x0, x10\n" ++
+      "1000030a4: d65f03c0    \tret\n"
+    expectClean := false
+    expectedKinds := ["secret-shift-count"]
   }
 ]
 
@@ -1078,8 +1288,56 @@ private def runBinaryInspectorSelfTests : IO (Nat × Nat) := do
     failed := failed + 1
   return (passed, failed)
 
+private def readRepoDataFile (relPath : String) : IO (Except String String) := do
+  if ← System.FilePath.pathExists relPath then
+    return .ok (← IO.FS.readFile relPath)
+  -- Fallback: resolve relative to `.lake/build/bin/lean-bincheck` (4 parents up -> repo root)
+  try
+    let appPath ← IO.appPath
+    let mut cur := appPath
+    for _ in [0:5] do
+      match cur.parent with
+      | some p =>
+        let cand := p / relPath
+        if ← cand.pathExists then
+          return .ok (← IO.FS.readFile cand)
+        cur := p
+      | none => pure ()
+    return .error s!"saved vendor list `{relPath}` not found (checked cwd and ancestors of `{appPath}`)"
+  catch e =>
+    return .error s!"failed to locate `{relPath}`: {e}"
+
+private def runVendorListSelfTests : IO (Nat × Nat) := do
+  let mut passed : Nat := 0
+  let mut failed : Nat := 0
+  match ← readRepoDataFile "data/intel-doit-2026-02-23.txt" with
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "vendor/intel_doit_2026_02_23" 34} {e}"
+    failed := failed + 1
+  | .ok txt =>
+    match verifyIntelVendorList txt with
+    | .ok (tot, cov, strEx, simdEx) =>
+      IO.println s!"  [PASS] {padRight "vendor/intel_doit_2026_02_23" 34} SYNCED ({tot} = {cov} scalar + {strEx} string + {simdEx} simd)"
+      passed := passed + 1
+    | .error e =>
+      IO.println s!"  [FAIL] {padRight "vendor/intel_doit_2026_02_23" 34} DRIFT — {e}"
+      failed := failed + 1
+  match ← readRepoDataFile "data/arm-a64-dit-2026-09.txt" with
+  | .error e =>
+    IO.println s!"  [FAIL] {padRight "vendor/arm_a64_dit_2026_09" 34} {e}"
+    failed := failed + 1
+  | .ok txt =>
+    match verifyArmVendorList txt with
+    | .ok (tot, cov, atomEx, vecEx) =>
+      IO.println s!"  [PASS] {padRight "vendor/arm_a64_dit_2026_09" 34} SYNCED ({tot} = {cov} scalar + {atomEx} atomic + {vecEx} vector)"
+      passed := passed + 1
+    | .error e =>
+      IO.println s!"  [FAIL] {padRight "vendor/arm_a64_dit_2026_09" 34} DRIFT — {e}"
+      failed := failed + 1
+  return (passed, failed)
+
 private def runSelfTest : IO UInt32 := do
-  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + residue + binary/Mach-O + manifest)"
+  IO.println "lean-bincheck self-test (x86-64 DOIT + ARM64 DIT + vendor lists + shifts + residue + Mach-O)"
   IO.println "--------------------------------------------------------------------------------"
   let mut passed : Nat := 0
   let mut failed : Nat := 0
@@ -1110,12 +1368,17 @@ private def runSelfTest : IO UInt32 := do
     IO.println s!"  [FAIL] {padRight "manifest/json_roundtrip" 34} parse error: {e}"
     failed := failed + 1
 
-  -- 2. Binary container validation & Mach-O symbol-stub table parsing
+  -- 2. Saved vendor DOIT/DIT allowlist sync verification
+  let (vp, vf) ← runVendorListSelfTests
+  passed := passed + vp
+  failed := failed + vf
+
+  -- 3. Binary container validation & Mach-O symbol-stub table parsing
   let (bp, bf) ← runBinaryInspectorSelfTests
   passed := passed + bp
   failed := failed + bf
 
-  -- 3. Static ISA positive & negative controls (including Mach-O stub resolution)
+  -- 4. Static ISA positive & negative controls (including Mach-O stub resolution)
   for tc in selfTestCases do
     let fns := (parseObjdump tc.isa tc.disasm).map (resolveFnStubs tc.stubs)
     match findSymbolFn fns tc.spec.symbol with
@@ -1237,7 +1500,7 @@ private def runAudit (args : List String) : IO UInt32 := do
       | some fn => auditFn isa spec fn
       | none => {
           symbol := spec.symbol, isa, tier := spec.tier, instrCount := 0,
-          secretBranches := 0, secretAddrs := 0, nonDoitOps := [],
+          secretBranches := 0, secretAddrs := 0, secretShiftCounts := 0, nonDoitOps := [],
           secretSpillStores := 0, liveSecretSlotsAtCall := 0, unwipedSecretSlotsAtRet := 0,
           zeroStoresBeforeFree := 0, expectWipeBytes := spec.expectWipeBytes,
           assertCalls := [], outlinedCalls := [],

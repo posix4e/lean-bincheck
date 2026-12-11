@@ -72,7 +72,12 @@ elab "#assert_all_axioms " ns:ident : command => do
 
 -- Enforce axioms and hygiene on the opcode-allowlist classification facts:
 #assert_axioms LeanBinCheck.Doit.doitX86_rejects_div_lock_simd
+#assert_axioms LeanBinCheck.Doit.doitX86_rejects_non_doit_scalar
+#assert_axioms LeanBinCheck.Doit.doitX86_accepts_2026_02_23_additions
 #assert_axioms LeanBinCheck.Doit.ditArm64_rejects_udiv_atomic_neon
+#assert_axioms LeanBinCheck.Doit.ditArm64_rejects_non_dit_structural
+#assert_axioms LeanBinCheck.Doit.ditArm64_accepts_2026_09_additions
+#assert_axioms LeanBinCheck.Doit.structural_disjoint_vendor_lists
 #assert_axioms LeanBinCheck.Doit.doitX86_implies_not_div_atomic_simd
 #assert_axioms LeanBinCheck.Doit.ditArm64_implies_not_div_atomic_simd
 
